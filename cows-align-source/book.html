@@ -1,0 +1,51 @@
+<svg width="0" height="0" style="position: absolute">
+  <symbol id="tuft" viewBox="0 0 64 64"><path d="M32 60C25 42 26 20 33 4c5 17 6 38-1 56Z"/><path d="M28 60C22 44 16 30 5 20c3 17 9 30 23 40Z"/><path d="M36 60c6-16 12-30 23-40-3 17-9 30-23 40Z"/><path d="M24 60C17 52 11 47 2 44c4 9 11 14 22 16Z"/><path d="M40 60c7-8 13-13 22-16-4 9-11 14-22 16Z"/></symbol>
+  <symbol id="tin" viewBox="0 0 40 52"><path fill-rule="evenodd" d="M5 8C5 0 35 0 35 8V44C35 52 5 52 5 44ZM10 17V37C16 40 24 40 30 37V17C24 20 16 20 10 17Z"/><path d="M20 35c-3-5-3-9 0-14 3 5 3 9 0 14Zm-3 0c-4-2-5-5-6-9 4 1 6 4 6 9Zm6 0c4-2 5-5 6-9-4 1-6 4-6 9Z"/></symbol>
+  <symbol id="cube" viewBox="0 0 40 40"><path d="M20 3 36 11 20 19 4 11Z"/><path d="M3 14 18 21.5V37L3 29Z"/><path d="M37 14 22 21.5V37L37 29Z"/></symbol>
+  <symbol id="gear" viewBox="0 0 64 64"><g fill="none" stroke="currentColor"><circle cx="32" cy="32" r="17" stroke-width="13"/><circle cx="32" cy="32" r="26" stroke-width="9" stroke-dasharray="10.21 10.21"/></g></symbol>
+</svg>
+<div id="menu" class="hidden">
+  <div id="book">
+    <canvas id="view" width="504" height="972"></canvas>
+    <svg id="frame" viewBox="0 0 1088 648" style="fill: none" stroke="currentColor" stroke-width="10">
+      <path d="M1000 30H66A36 36 0 0 0 30 66V552"/><path d="M96 618H1022A36 36 0 0 0 1058 582V96"/>
+      <path d="M998 60A30 30 0 1 1 1028 90"/><path d="M90 588A30 30 0 1 1 60 558"/>
+      <path fill="currentColor" stroke="none" d="M1028 49l11 11-11 11-11-11ZM60 577l11 11-11 11-11-11Z"/>
+    </svg>
+    <button id="tabGrass" class="tab on" title="Your grass"><svg><use href="#tuft"/></svg></button>
+    <button id="tabKeys" class="tab" title="Settings"><svg><use href="#gear"/></svg></button>
+    <div id="where"></div>
+    <div id="countGrass" class="pill" title="Grass"><svg><use href="#tuft"/></svg><span></span></div>
+    <div id="countSugar" class="pill" title="Everything sugary you ever ate"><svg><use href="#cube"/></svg><span></span></div>
+    <button id="shut" class="knob" title="Close (Q)"><svg viewBox="0 0 40 40" stroke="currentColor" stroke-width="8" stroke-linecap="round"><path d="M9 9 31 31M31 9 9 31"/></svg></button>
+    <button id="go" class="knob" title="Go to this stage (Enter)"><svg viewBox="0 0 40 40"><path d="M4 15H20V5L37 20 20 35V25H4Z"/></svg></button>
+    <div id="pageGrass" class="page">
+      <h1>Cows Align</h1>
+      <div id="tufts"></div>
+      <div id="prize"></div>
+      <p id="about"></p>
+      <p id="times"></p>
+      <div id="line"></div>
+      <h2 id="tinCount"></h2>
+      <div id="tins"></div>
+      <p id="cubeCount"></p>
+    </div>
+    <div id="pageKeys" class="page hidden">
+      <h1>Settings</h1>
+      <label>Sound <input id="sound" type="range" min="0" max="1" step="0.05"></label>
+      <label>Camera speed <input id="turn" type="range" min="0.3" max="2.5" step="0.1"></label>
+      <div id="keys">
+        <b>W A S D</b><span>Move</span>
+        <b>Drag the mouse</b><span>Look around</span>
+        <b>Space</b><span>Jump, or fire a cannon</span>
+        <b>Shift</b><span>Roll, or dive in the air</span>
+        <b>Shift, then Space</b><span>Long jump, or milk boost in the air</span>
+        <b>Q</b><span>This book</span>
+        <b>R</b><span>Start the stage again</span>
+        <b>L</b><span>Main Square</span>
+        <b>F</b><span>Fly, for testing</span>
+      </div>
+    </div>
+  </div>
+  <div id="objective"><b>Current Objective</b><i></i><span></span></div>
+</div>

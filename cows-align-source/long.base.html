@@ -1,0 +1,2425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cows Align</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #cfeaf7; font-family: "Trebuchet MS", system-ui, sans-serif; }
+  canvas { display: block; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  #hud { position: fixed; top: 16px; left: 16px; pointer-events: none; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+  #hud > div {
+    background: #1d3b2bcc; color: #fff; border-radius: 999px; padding: 7px 18px;
+    font-size: 17px; font-weight: bold; border: 2px solid #ffffff40;
+  }
+  #hud #place { font-size: 22px; }
+  #hud #time { font-variant-numeric: tabular-nums; }
+  #hud .hidden { display: none; }
+  #cans::before {
+    content: ""; display: inline-block; width: 13px; height: 17px; margin-right: 9px; vertical-align: -3px; border-radius: 3px;
+    background: linear-gradient(#dfe6ec 20%, #46b04f 20% 80%, #dfe6ec 80%);
+  }
+  #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity 0.5s; }
+  #flash.on { opacity: 1; }
+  #banner {
+    position: fixed; top: 20%; left: 0; right: 0; text-align: center; pointer-events: none; opacity: 0;
+    color: #fff; font-size: 26px; font-weight: bold; text-shadow: 0 3px 0 #0008, 0 0 24px #0006;
+  }
+  #banner b { display: block; font-size: 60px; }
+  #banner.show { animation: banner 3s ease; }
+  @keyframes banner {
+    0% { opacity: 0; transform: translateY(-24px) scale(0.9); }
+    15%, 75% { opacity: 1; transform: none; }
+    100% { opacity: 0; }
+  }
+  #overlay {
+    position: fixed; inset: 0; display: flex; align-items: flex-end; justify-content: center; padding: 16px 16px 6vh;
+    cursor: pointer; text-align: center;
+  }
+  #overlay.hidden { display: none; }
+  #card {
+    background: #fffdf4; color: #2b2b2b; padding: 24px 36px; border-radius: 24px; max-width: 440px;
+    border: 5px solid #2f6b3c; box-shadow: 0 10px 0 #1d4427, 0 24px 50px #0006;
+  }
+  #card h1 { margin: 0 0 6px; font-size: 44px; color: #2f8f3a; }
+  #card p { margin: 8px 0; font-size: 17px; line-height: 1.5; white-space: pre-line; }
+  #card b { display: block; margin-top: 16px; font-size: 18px; }
+</style>
+</head>
+<body>
+<div id="hud"><div id="place"></div><div id="cans"></div><div id="time"></div></div>
+<div id="flash"></div>
+<div id="banner"><span id="bannerStage"></span><b id="bannerPlace"></b></div>
+<div id="overlay" class="hidden"><div id="card">
+  <h1 id="title">Cows Align</h1>
+  <p id="text"></p>
+  <b id="prompt"></b>
+</div></div>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+
+let THREE;
+try {
+  THREE = await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js');
+} catch (err) {
+  $('text').textContent = 'Could not load the 3D library. Check your internet connection and reload.';
+  $('overlay').classList.remove('hidden');
+  throw err;
+}
+
+// ---------- Scene ----------
+const HORIZON = 0xd6eefa;
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(HORIZON, 60, 370);
+
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 900);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+const SUN = new THREE.Vector3(0.55, 0.8, 0.45).normalize();   // direction toward the sun
+const SHADOW_REACH = 36;
+scene.add(new THREE.HemisphereLight(0xdcefff, 0x9c9f94, 1.7));
+const sun = new THREE.DirectionalLight(0xffedc9, 2.5);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = sun.shadow.camera.bottom = -SHADOW_REACH;
+sun.shadow.camera.right = sun.shadow.camera.top = SHADOW_REACH;
+sun.shadow.camera.far = 140;
+sun.shadow.bias = -0.0005;
+sun.shadow.normalBias = 0.05;
+scene.add(sun, sun.target);
+
+// The shadow area follows the cow in whole shadow pixels, otherwise shadow edges shimmer while moving
+const sunRight = new THREE.Vector3(0, 1, 0).cross(SUN).normalize(), sunUp = SUN.clone().cross(sunRight);
+function aimSun(center) {
+  const pixel = 2 * SHADOW_REACH / sun.shadow.mapSize.x;
+  const snap = v => Math.round(v / pixel) * pixel;
+  sun.target.position.set(0, 0, 0)
+    .addScaledVector(sunRight, snap(center.dot(sunRight)))
+    .addScaledVector(sunUp, snap(center.dot(sunUp)))
+    .addScaledVector(SUN, center.dot(SUN));
+  sun.position.copy(sun.target.position).addScaledVector(SUN, 70);
+}
+
+// ---------- Materials ----------
+const clock = { value: 0 };                       // seconds, shared by all the moving shaders
+const cowSpot = { value: new THREE.Vector3() };   // grass bends away from here
+
+const materials = {};
+const mat = c => c.isMaterial ? c : materials[c] ??= new THREE.MeshLambertMaterial({ color: c });
+const glsl = hex => `vec3(${new THREE.Color(hex).toArray().map(v => v.toFixed(4)).join(', ')})`;
+
+const NOISE = `
+  float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1) * 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+  float noise3(vec3 p) {
+    vec3 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), f.x), mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), f.x), f.y),
+      mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), f.x), mix(hash3(i + vec3(0, 1, 1)), hash3(i + 1.0), f.x), f.y),
+      f.z);
+  }`;
+
+// Paints detail onto a material. The GLSL in `paint` changes diffuseColor, and can use
+// vSpot (place on the model), vDrop (distance below the top of a box) and vWorld.
+// The geometry of a loose part says where in the model it belongs, in the attribute `home`.
+function painted(material, paint, loose = false) {
+  material.onBeforeCompile = s => {
+    s.uniforms.clock = clock;
+    s.vertexShader = (loose ? 'attribute vec3 home; ' : '') + 'attribute float drop; varying float vDrop; varying vec3 vSpot; varying vec3 vWorld;\n' +
+      s.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+        vDrop = drop;
+        vSpot = position${loose ? ' + home' : ''};
+        vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+    s.fragmentShader = 'uniform float clock; varying float vDrop; varying vec3 vSpot; varying vec3 vWorld;\n' + NOISE + '\n' +
+      s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\n${paint}`);
+  };
+  material.customProgramCacheKey = () => loose + paint;
+  return material;
+}
+const paintedColor = (color, paint) => painted(new THREE.MeshLambertMaterial({ color }), paint);
+
+// Layers of earth or rock with a ragged fringe of whatever grows on top
+const layers = fringe => `
+  float rough = noise3(vSpot * 1.4);
+  float layer = noise3(vec3(vSpot.xz * 0.12, vDrop * 1.3 + rough * 0.7));
+  diffuseColor.rgb *= 0.7 + 0.5 * layer + 0.14 * noise3(vSpot * 6.0);
+  diffuseColor.rgb *= 1.0 + 0.5 * smoothstep(0.76, 0.8, noise3(vSpot * 1.9 + 7.0));
+  diffuseColor.rgb *= mix(1.0, 0.65, clamp(vDrop / 13.0, 0.0, 1.0));
+  float edge = 0.38 + 0.55 * noise3(vec3(vSpot.xz * 2.4, 3.0));
+  diffuseColor.rgb *= 0.65 + 0.35 * smoothstep(edge, edge + 0.4, vDrop);
+  if (vDrop < edge) diffuseColor.rgb = ${glsl(fringe)} * (0.75 + 0.3 * noise3(vSpot * 5.0));`;
+const patches = (low, high, size) => `diffuseColor.rgb *= mix(${low}, ${high}, noise3(vSpot * ${size}));`;
+
+const EARTH = paintedColor(0x9c6840, layers(0x4fa83c));
+const TURF = paintedColor(0x5fbf45, patches('0.78', '1.12', '0.45'));
+const ROCK = paintedColor(0x7089b8, layers(0xeef6ff));
+const SNOW = paintedColor(0xe4f0ff, `${patches('0.9', '1.02', '0.35')}
+  diffuseColor.rgb += 0.35 * step(0.99, hash3(floor(vSpot * 24.0))) * step(0.5, fract(clock * 0.7 + hash3(floor(vSpot * 24.0) + 3.0)));`);
+// Slanted streaks of light on top of a block of ice. They repeat, so bigger pieces use addGlints instead.
+const GLINTS = `
+  float across = dot(vSpot.xz, vec2(0.8, 0.6)) * 0.22 + 0.32, streak = fract(across);
+  float along = abs(fract(dot(vSpot.xz, vec2(-0.6, 0.8)) * 0.13 + 0.5 + 0.37 * floor(across)) - 0.5);
+  float shine = smoothstep(0.16, 0.18, streak) * (1.0 - smoothstep(0.32, 0.34, streak)) +
+    smoothstep(0.39, 0.4, streak) * (1.0 - smoothstep(0.44, 0.45, streak));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), 0.75 * shine * step(vDrop, 0.02) * step(along, 0.34));`;
+const ICE = painted(new THREE.MeshPhongMaterial({ color: 0xb9e4f6, specular: 0xbfe6f5, shininess: 70 }), `
+  diffuseColor.rgb *= mix(vec3(0.68, 0.87, 0.97), vec3(1.0), smoothstep(0.25, 0.75, noise3(vSpot * 0.55)));
+  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.3, 0.58, 0.8), smoothstep(0.05, 0.6, vDrop));`);
+const GLINT = new THREE.MeshLambertMaterial({ color: 0xeefaff, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+const ICE_BLOCK = painted(new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0xbfe6f5, shininess: 70 }), GLINTS);
+const ICE_PLATE = painted(new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0xbfe6f5, shininess: 70 }), GLINTS, true);
+const BASALT = paintedColor(0x7d5349, layers(0x574a50));
+const ASH = paintedColor(0x7b6b70, patches('0.8', '1.1', '0.5'));
+// Lava with darker skin drifting on it. It runs down the sides of a box.
+const LAVA = painted(new THREE.MeshBasicMaterial(), `
+  float falls = step(0.2, vDrop);
+  vec3 flow = mix(vec3(vWorld.xz * 0.3 + clock * 0.06, clock * 0.12), vec3((vWorld.x + vWorld.z) * 0.55, vWorld.y * 0.14 + clock * 0.5, 3.0), falls);
+  float heat = noise3(flow) * 0.55 + noise3(flow * 2.7 + 5.0) * 0.3 + noise3(flow * 7.0 + 9.0) * 0.15;
+  vec3 lava = mix(${glsl(0xe2430a)}, ${glsl(0xff8c1e)}, smoothstep(0.25, 0.5, heat));
+  lava = mix(lava, ${glsl(0xffdf73)}, smoothstep(0.55, 0.72, heat));
+  float skin = smoothstep(0.52, 0.58, noise3(flow * 1.7 + 20.0) * 0.8 + noise3(flow * 6.0 + 2.0) * 0.2);
+  diffuseColor.rgb = mix(lava, ${glsl(0x7a2314)}, skin * (0.75 - 0.4 * falls));`);
+const PUMICE = painted(new THREE.MeshLambertMaterial({ vertexColors: true }), 'diffuseColor.rgb *= 0.72 + 0.45 * noise3(vSpot * 5.0);');
+const HOT_PUMICE = painted(new THREE.MeshLambertMaterial({ vertexColors: true }), `
+  diffuseColor.rgb *= 0.72 + 0.45 * noise3(vSpot * 5.0);
+  float seam = abs(noise3(vSpot * 1.2 + 4.0) - 0.5);
+  diffuseColor.rgb = mix(${glsl(0xff7a1c)}, diffuseColor.rgb, smoothstep(0.02, 0.05, seam));`);
+const PILLARS = painted(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), `
+  diffuseColor.rgb *= 0.8 + 0.35 * noise3(vec3(vSpot.xz * 2.0, vSpot.y * 0.9));
+  diffuseColor.rgb *= 1.0 + 0.4 * (1.0 - smoothstep(0.1, 0.22, vDrop));
+  diffuseColor.rgb *= mix(1.0, 0.6, clamp(vDrop / 13.0, 0.0, 1.0));`);
+const JET_R = 0.7, JET_HIGH = 3.4, STEAM_HIGH = 3.5;   // fire jets and steam vents: radius and height
+const airy = paint => painted(new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false }), paint);
+const FLAME = airy(`
+  float up = vSpot.y / ${JET_HIGH.toFixed(1)}, lick = noise3(vec3(vSpot.x * 2.2, vSpot.y * 1.3 - clock * 7.0, vSpot.z * 2.2));
+  diffuseColor.rgb = mix(${glsl(0xf2480c)}, ${glsl(0xffd95a)}, smoothstep(0.1, 0.8, lick + 0.35 - up));
+  diffuseColor.a = 0.95 * smoothstep(up - 0.2, up + 0.15, lick * 0.8 + 0.15);`);
+const STEAM = airy(`
+  float up = vSpot.y / ${STEAM_HIGH.toFixed(1)}, puff = noise3(vec3(vSpot.x * 1.6, vSpot.y * 0.9 - clock * 4.0, vSpot.z * 1.6));
+  diffuseColor.a = 0.85 * (1.0 - up) * smoothstep(0.3, 0.65, puff);`);
+const LEAVES = paintedColor(0x4a9e42, patches('0.7', '1.25', '3.5'));
+const PLANK = paintedColor(0xb07a48, 'diffuseColor.rgb *= 0.8 + 0.3 * noise3(vec3(vSpot.x * 0.8, vSpot.y * 9.0, vSpot.z * 0.8));');
+// Boards with the grain along x. Their `drop` is a random number, so that no two look the same.
+const WOOD = painted(new THREE.MeshLambertMaterial({ vertexColors: true }), `
+  vec3 grain = vec3(vSpot.x * 0.8 + vDrop * 7.0, vSpot.y * 6.0, vSpot.z * 12.0 + vDrop);
+  diffuseColor.rgb *= 0.74 + 0.42 * noise3(grain);
+  diffuseColor.rgb *= 0.7 + 0.3 * smoothstep(0.0, 0.06, abs(noise3(grain * vec3(0.7, 0.5, 0.45) + 9.0) - 0.5));`);
+const BRICKS = paintedColor(0x8fa3c9, `
+  float row = floor(vSpot.y / 0.5), across = (vSpot.x + vSpot.z) / 0.95 + 0.5 * mod(row, 2.0);
+  vec2 inBrick = vec2(fract(across) * 0.95, fract(vSpot.y / 0.5) * 0.5);
+  vec2 toEdge = min(inBrick, vec2(0.95, 0.5) - inBrick);
+  diffuseColor.rgb *= 0.86 + 0.24 * hash3(vec3(floor(across), row, 2.0));
+  diffuseColor.rgb *= 0.62 + 0.38 * smoothstep(0.015, 0.05, min(toEdge.x, toEdge.y));`);
+const STRAW = paintedColor(0xecc45a, 'diffuseColor.rgb *= 0.75 + 0.4 * noise3(vec3(vSpot.x * 1.5, vSpot.y * 14.0, vSpot.z * 1.5));');
+const STONEWORK = paintedColor(0xcfc8ba, patches('0.82', '1.06', '2.2'));
+const CARVED = painted(new THREE.MeshLambertMaterial({ vertexColors: true }), patches('0.84', '1.06', '2.2'));
+const PACKED_SNOW = paintedColor(0xffffff, `
+  float dent = smoothstep(0.34, 0.6, noise3(vSpot * 1.9 + 3.0));
+  diffuseColor.rgb = mix(vec3(0.62, 0.76, 0.92), vec3(1.0), dent) * (0.93 + 0.1 * noise3(vSpot * 11.0));`);
+
+// ---------- Shapes ----------
+// A box with softly rounded edges. Boxes of the same size share one geometry.
+const boxes = {};
+function roundedBox(w, h, d, r) {
+  r = Math.min(r, w * 0.49, h * 0.49, d * 0.49);
+  return boxes[[w, h, d, r]] ??= (() => {
+    // Three slices per side: the outer ones become the rounded edge, the middle one stays flat
+    const g = new THREE.BoxGeometry(1, 1, 1, 3, 3, 3);
+    const position = g.attributes.position, normal = g.attributes.normal, drop = [];
+    const v = new THREE.Vector3(), out = new THREE.Vector3();
+    const edge = c => Math.abs(c) > 0.4 ? Math.sign(c) : 0;
+    for (let i = 0; i < position.count; i++) {
+      v.fromBufferAttribute(position, i);
+      out.set(edge(v.x), edge(v.y), edge(v.z)).normalize();
+      v.set(Math.sign(v.x) * (w / 2 - r), Math.sign(v.y) * (h / 2 - r), Math.sign(v.z) * (d / 2 - r)).addScaledVector(out, r);
+      position.setXYZ(i, v.x, v.y, v.z);
+      normal.setXYZ(i, out.x, out.y, out.z);
+      drop.push(h / 2 - v.y);
+    }
+    g.setAttribute('drop', new THREE.Float32BufferAttribute(drop, 1));
+    g.computeBoundingSphere();
+    return g;
+  })();
+}
+function box(w, h, d, color, x = 0, y = 0, z = 0, parent = null, r = 0.05) {
+  return addMesh(roundedBox(w, h, d, r), mat(color), x, y, z, parent);
+}
+function addMesh(geometry, material, x, y, z, parent) {
+  const m = new THREE.Mesh(geometry, material);
+  m.position.set(x, y, z);
+  m.castShadow = m.receiveShadow = true;
+  if (parent) parent.add(m);
+  return m;
+}
+
+// Joins [geometry, color] pairs into one geometry, so a whole tree or snowman is a single mesh
+function merge(parts) {
+  const data = { position: [], normal: [], color: [] }, c = new THREE.Color();
+  for (const [part, color] of parts) {
+    const g = part.index ? part.toNonIndexed() : part;
+    data.position.push(...g.attributes.position.array);
+    data.normal.push(...g.attributes.normal.array);
+    c.set(color);
+    for (let i = g.attributes.position.count; i > 0; i--) data.color.push(c.r, c.g, c.b);
+  }
+  const g = new THREE.BufferGeometry();
+  for (const name in data) g.setAttribute(name, new THREE.Float32BufferAttribute(data[name], 3));
+  return g;
+}
+const blob = (r, x, y, z, detail = 1, flat = 1) => new THREE.IcosahedronGeometry(r, detail).scale(1, flat, 1).translate(x, y, z);
+const cone = (r, h, x, y, z, sides = 8) => new THREE.ConeGeometry(r, h, sides).translate(x, y, z);
+const FACETED = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+const SMOOTH = new THREE.MeshLambertMaterial({ vertexColors: true });
+
+// Many copies of one shape. `dress` sets the size, turn and color of each.
+function instanced(geometry, material, spots, dress) {
+  const mesh = new THREE.InstancedMesh(geometry, material, spots.length);
+  const o = new THREE.Object3D(), color = new THREE.Color();
+  spots.forEach(([x, y, z], i) => {
+    o.position.set(x, y, z);
+    o.rotation.set(0, Math.random() * 6.28, 0);
+    o.scale.setScalar(1);
+    color.set(0xffffff);
+    dress(o, color, i);
+    o.updateMatrix();
+    mesh.setMatrixAt(i, o.matrix);
+    mesh.setColorAt(i, color);
+  });
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  return mesh;
+}
+
+// A picture made with canvas drawing, for use on a material
+function drawTexture(width, height, draw) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  draw(canvas.getContext('2d'));
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+const glowTexture = drawTexture(64, 64, c => {
+  const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, '#ffffffff');
+  g.addColorStop(1, '#ffffff00');
+  c.fillStyle = g;
+  c.fillRect(0, 0, 64, 64);
+});
+const beamTexture = drawTexture(4, 128, c => {
+  const g = c.createLinearGradient(0, 0, 0, 128);
+  g.addColorStop(0, '#ffffff00');
+  g.addColorStop(1, '#ffffffff');
+  c.fillStyle = g;
+  c.fillRect(0, 0, 4, 128);
+});
+// A column of light that fades out upward
+function beam(r, h, color, opacity, x, y, z, parent) {
+  const m = addMesh(new THREE.CylinderGeometry(r, r, h, 28, 1, true), new THREE.MeshBasicMaterial({
+    color, map: beamTexture, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false,
+  }), x, y + h / 2, z, parent);
+  m.castShadow = m.receiveShadow = false;
+  return m;
+}
+
+// ---------- Sky, water and horizon ----------
+const sky = new THREE.Mesh(new THREE.SphereGeometry(800, 32, 20), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  vertexShader: 'varying vec3 dir; void main() { dir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `
+    varying vec3 dir;
+    void main() {
+      vec3 d = normalize(dir);
+      float sun = max(dot(d, vec3(${SUN.toArray().join(', ')})), 0.0);
+      vec3 color = mix(${glsl(HORIZON)}, ${glsl(0x4ba3ea)}, pow(clamp(d.y * 1.5, 0.0, 1.0), 0.65));
+      color += vec3(1.0, 0.85, 0.55) * (0.35 * pow(sun, 24.0) + smoothstep(0.9985, 0.999, sun));
+      gl_FragColor = vec4(color, 1.0);
+      #include <colorspace_fragment>
+    }`,
+}));
+sky.renderOrder = -1;
+sky.frustumCulled = false;
+scene.add(sky);
+
+const WATER_Y = -9;
+const water = new THREE.Mesh(new THREE.PlaneGeometry(1500, 1500).rotateX(-Math.PI / 2), painted(new THREE.MeshBasicMaterial(), `
+  vec2 p = vWorld.xz * 0.24;
+  float a = noise3(vec3(p + clock * 0.12, clock * 0.25)), b = noise3(vec3(p * 1.3 - clock * 0.1, 9.0 + clock * 0.2));
+  float near = 1.0 - smoothstep(35.0, 150.0, distance(vWorld, cameraPosition));
+  diffuseColor.rgb = mix(${glsl(0x2f8fd0)}, ${glsl(0x5cc3ea)}, 0.5 + (a * 0.6 + b * 0.4 - 0.5) * (0.4 + 0.6 * near));
+  diffuseColor.rgb += 0.3 * near * (1.0 - smoothstep(0.0, 0.06, abs(a - b)));`));
+scene.add(water);
+
+const pick = (min, max) => min + Math.random() * (max - min);
+const ring = (count, near, far, low, high) => Array.from({ length: count }, (_, i) => {
+  const a = (i + Math.random() * 0.6) / count * Math.PI * 2, r = pick(near, far);
+  return [Math.cos(a) * r, pick(low, high), 8 + Math.sin(a) * r];
+});
+const clouds = instanced(
+  merge([[blob(1, 0, 0, 0, 2, 0.6)], [blob(0.75, 1.1, -0.08, 0.2, 2, 0.6)], [blob(0.8, -1.1, -0.05, -0.1, 2, 0.55)],
+    [blob(0.5, 1.9, -0.2, 0, 2, 0.5)], [blob(0.55, 0.3, -0.1, 0.8, 2, 0.6)]].map(([g]) => [g, 0xffffff])),
+  new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x9fb4c8, emissiveIntensity: 0.55 }),
+  ring(38, 110, 360, 62, 110), o => o.scale.setScalar(pick(7, 17)));
+instanced(blob(1, 0, 0, 0, 2, 1), new THREE.MeshLambertMaterial({ flatShading: true }),
+  ring(30, 300, 370, WATER_Y - 2, WATER_Y - 2), (o, color) => {
+    o.scale.set(pick(18, 45), pick(8, 34), pick(18, 45));
+    color.setHSL(pick(0.3, 0.42), 0.35, pick(0.4, 0.5));
+  });
+
+// ---------- Ice, planks and snowball launchers ----------
+// Looks for platforms that aren't plain boxes. Each fills the group of platform p, which is w wide, h high and d deep.
+// Loose parts go in p.bits, and fall apart when the platform breaks.
+
+// The outline of a block of ice with cut corners, as [x, z] points
+function iceOutline(w, d) {
+  const edge = [];
+  for (const [sx, sz] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) {
+    const beforeZ = [sx * w / 2, sz * (d / 2 - pick(0.25, 0.6))], beforeX = [sx * (w / 2 - pick(0.25, 0.6)), sz * d / 2];
+    edge.push(...(sx === sz ? [beforeZ, beforeX] : [beforeX, beforeZ]));
+    edge.push(sx === sz ? [pick(-0.2, 0.2) * w, sz * d / 2] : [sx * w / 2, pick(-0.2, 0.2) * d]);   // on the side that comes next
+  }
+  return edge;
+}
+
+// A solid with flat faces through rings of [x, y, z] points, from the top down.
+// For each point of a ring it has a triangle on top, one underneath, and two between each ring and the next.
+function stack(rings) {
+  const at = [], middle = r => [0, 1, 2].map(k => r.reduce((sum, q) => sum + q[k], 0) / r.length);
+  const first = rings[0], last = rings.at(-1), top = middle(first), bottom = middle(last);
+  first.forEach((_, i) => {
+    const j = (i + 1) % first.length;
+    at.push(...top, ...first[j], ...first[i], ...bottom, ...last[i], ...last[j]);
+    for (let k = 1; k < rings.length; k++) {
+      const up = rings[k - 1], low = rings[k];
+      at.push(...up[i], ...up[j], ...low[i], ...up[j], ...low[j], ...low[i]);
+    }
+  });
+  const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+// A flat piece cut to an outline of [x, z] points and smaller by gap all around, with beveled edges and its top at y = 0
+function cutPiece(outline, h, bevel, gap) {
+  return new THREE.ExtrudeGeometry(new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, -z))),
+    { depth: h - bevel * 2, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel - gap, bevelSegments: 1 })
+    .rotateX(-Math.PI / 2).translate(0, bevel - h, 0);
+}
+
+// Colors a block by the way each face points: ice is pale on top, white along the edges, bluer toward the bottom
+const ICE_TINT = { flat: 0xc4eafa, edge: 0xffffff, side: 0x9bd8f4, low: 0x3f8fcf };
+const PUMICE_TINT = { flat: 0xa99a99, edge: 0xcdbfba, side: 0x7d6666, low: 0x3a2a2a };
+function tint(g, top, deep, colorOf = ICE_TINT) {
+  const { position, normal } = g.attributes, colors = [], drop = [], c = new THREE.Color(), low = new THREE.Color(colorOf.low);
+  for (let i = 0; i < position.count; i += 3) {
+    const up = normal.getY(i), y = (position.getY(i) + position.getY(i + 1) + position.getY(i + 2)) / 3;
+    if (up > 0.95) c.set(colorOf.flat);
+    else if (up > 0.3) c.set(colorOf.edge);
+    else c.set(colorOf.side).lerp(low, Math.min((top - y) / deep, 1)).multiplyScalar(pick(0.9, 1.08));
+    for (let k = i; k < i + 3; k++) {
+      colors.push(c.r, c.g, c.b);
+      drop.push(top - position.getY(k));
+    }
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  g.setAttribute('drop', new THREE.Float32BufferAttribute(drop, 1));
+  return g;
+}
+
+// A floating block, cut flat on top and ragged underneath
+function iceBlock(group, w, h, d) {
+  const edge = iceOutline(w, d);
+  const rings = [   // height, size and roughness
+    [h / 2, 1 - 0.24 / Math.min(w, d), 0], [h / 2 - 0.12, 1, 0], [h / 2 - 0.36, 0.98, 0.03], [-h / 2 + 0.05, 0.72, 0.1], [-h / 2 - 0.3, 0.3, 0.2],
+  ].map(([y, size, rough]) => edge.map(([x, z]) => {
+    const s = size * (1 + pick(-rough, rough));
+    return [x * s, y + pick(-rough, rough), z * s];
+  }));
+  addMesh(tint(stack(rings), h / 2, h + 0.3), ICE_BLOCK, 0, 0, 0, group);
+}
+
+// Pairs of slanted streaks of light spread over a big flat piece of ice, all of them whole
+function addGlints(group, w, d, y) {
+  const across = Math.max(1, Math.round(w / 2.2)), along = Math.max(1, Math.round(d / 2.2)), parts = [];
+  for (let i = 0; i < across; i++) for (let j = i % 2; j < along; j += 2) {
+    const x = ((i + 0.5) / across - 0.5) * w + pick(-0.2, 0.2), z = ((j + 0.5) / along - 0.5) * d + pick(-0.2, 0.2), long = pick(1.1, 1.7);
+    for (const [side, wide, size] of [[-0.16, 0.34, 1], [0.2, 0.12, 0.8]]) {
+      parts.push([new THREE.PlaneGeometry(wide, long * size).rotateX(-Math.PI / 2).translate(side, 0, 0).rotateY(-0.64).translate(x, y + 0.006, z), 0xffffff]);
+    }
+  }
+  addMesh(merge(parts), GLINT, 0, 0, 0, group).castShadow = false;
+}
+
+// A plain slab, for bridges and gates
+function iceSlab(group, w, h, d, p) {
+  box(w, h, d, ICE, 0, 0, 0, group, 0.15);
+  if (p.ice) addGlints(group, w * 0.8, d * 0.8, h / 2);
+}
+
+// Ice lying in the ground, with rounded corners and a low bank of snow all around
+function frozenPond(group, w, h, d) {
+  const N = 64, shore = Array.from({ length: N }, (_, i) => {
+    const c = Math.cos(i * Math.PI * 2 / N), s = Math.sin(i * Math.PI * 2 / N), k = (c ** 6 + s ** 6) ** (-1 / 6), wobble = pick(-0.1, 0.1);
+    return (out, up) => [c * k * (w / 2 + out + wobble), h / 2 + up * (1 + wobble * 3), s * k * (d / 2 + out + wobble)];
+  });
+  const surface = (points, index) => {
+    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(points, 3)).setIndex(index);
+    g.setAttribute('drop', new THREE.Float32BufferAttribute(new Array(points.length / 3).fill(0), 1));
+    g.computeVertexNormals();
+    return g;
+  };
+  addMesh(surface([0, h / 2, 0, ...shore.flatMap(at => at(0, 0))], shore.flatMap((_, i) => [0, 1 + (i + 1) % N, 1 + i])), ICE, 0, 0, 0, group);
+  // The bank, from its foot outside to where it meets the ice: distance out from the edge, and height above the ice
+  const bank = [[0.4, -0.2], [0.2, 0.1], [-0.1, 0.13], [-0.35, -0.02]];
+  addMesh(surface(shore.flatMap(at => bank.flatMap(q => at(...q))), shore.flatMap((_, i) => [0, 1, 2].flatMap(q => {
+    const a = i * 4 + q, b = (i + 1) % N * 4 + q;
+    return [a + 1, b, a, a + 1, b + 1, b];
+  }))), SNOW, 0, 0, 0, group);
+  addGlints(group, w * 0.8, d * 0.8, h / 2);
+}
+
+// Cuts an outline of [x, z] points along a straight line, and keeps the part where side(point) is above 0
+function cut(outline, side) {
+  const kept = [];
+  outline.forEach((a, i) => {
+    const b = outline[(i + 1) % outline.length], sideA = side(a), sideB = side(b), t = sideA / (sideA - sideB);
+    if (sideA >= 0) kept.push(a);
+    if (sideA * sideB < 0) kept.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+  });
+  return kept;
+}
+
+// The same kind of block, but cracked into plates that fit together: three around the middle and six around those.
+// Each plate is the part of the block that is nearer to its own seed than to any other.
+const FROST = new THREE.Color(0xf4fcff), CLEAR_ICE = new THREE.Color(0x8fd6f4);
+const SEAM = new THREE.Color(0x5fb2e0), DEEP_SEAM = new THREE.Color(0x1f66a8);
+function crackedIce(group, w, h, d, p) {
+  const block = iceOutline(w, d), turn = pick(0, Math.PI * 2), apart = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2;
+  const seeds = Array.from({ length: 9 }, (_, i) => {
+    const inner = i < 3, a = turn + i * Math.PI / (inner ? 1.5 : 3) + pick(-0.2, 0.2), r = inner ? pick(0.14, 0.2) : pick(0.4, 0.46);
+    return [Math.cos(a) * r * w, Math.sin(a) * r * d];
+  });
+  for (const seed of seeds) {
+    const others = seeds.filter(s => s !== seed);
+    const nearer = (q, other) => apart(q, other) - apart(q, seed);
+    const plate = others.reduce((outline, other) => cut(outline, q => nearer(q, other)), block);
+    const [x, z] = [0, 1].map(k => plate.reduce((sum, q) => sum + q[k], 0) / plate.length);
+    const rings = [   // height, size of the whole block there, and how far the plate's points move in to its own middle
+      [h / 2, 1, 0.08], [h / 2 - 0.12, 1, 0], [h / 2 - 0.36, 0.97, 0], [-h / 2 + 0.05, 0.74, 0], [-h / 2 - pick(0.1, 0.5), 0.6, 0.3],
+    ].map(([y, size, pinch]) => plate.map(q => {
+      const keep = 1 - Math.min(pinch / Math.hypot(q[0] - x, q[1] - z), 0.8);
+      return [(x + (q[0] - x) * keep) * size - x, y, (z + (q[1] - z) * keep) * size - z];
+    }));
+    const g = tint(stack(rings), h / 2, h + 0.3), { color, position } = g.attributes;
+    const dye = (c, ...points) => { for (const i of points) color.setXYZ(i, c.r, c.g, c.b); };
+    plate.forEach((a, i) => {
+      // Clear in the middle, frosted along the edges, and dark down in the cracks
+      const b = plate[(i + 1) % plate.length], half = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], n = i * 6 * rings.length;
+      const crack = Math.min(...others.map(other => nearer(half, other))) < 1e-6;
+      dye(CLEAR_ICE, n);
+      dye(FROST, n + 1, n + 2);
+      dye(crack ? SEAM : FROST, n + 6, n + 7, n + 9);
+      dye(crack ? DEEP_SEAM : FROST, n + 8, n + 10, n + 11);
+    });
+    g.setAttribute('home', new THREE.Float32BufferAttribute(Array.from({ length: position.count }, () => [x, 0, z]).flat(), 3));
+    p.bits.push(addMesh(g, ICE_PLATE, x, -pick(0, 0.03), z, group));
+  }
+}
+
+// A slab of volcanic rock with cut corners
+const rockSlab = material => (group, w, h, d) => {
+  const edge = iceOutline(w, d);
+  const rings = [[h / 2, 1 - 0.2 / Math.min(w, d)], [h / 2 - 0.12, 1], [-h / 2 + 0.3, 0.92], [-h / 2, 0.8]]
+    .map(([y, size]) => edge.map(([x, z]) => [x * size, y, z * size]));
+  addMesh(tint(stack(rings), h / 2, h, PUMICE_TINT), material, 0, 0, 0, group);
+};
+
+// Six-sided pillars of basalt, packed together like a honeycomb
+function pillars(group, w, h, d) {
+  const size = 0.46, across = Math.round(w / size / Math.sqrt(3)), deep = Math.round((d - size / 2) / size / 1.5), parts = [];
+  const stepX = w / (across + 0.5), stepZ = d / (deep + 1 / 3), r = Math.max(stepX / Math.sqrt(3), stepZ / 1.5);
+  for (let i = 0; i < across; i++) for (let j = 0; j < deep; j++) {
+    const outside = !i || !j || i === across - 1 || j === deep - 1, long = h - pick(0, outside ? 0.14 : 0.04);
+    parts.push([new THREE.CylinderGeometry(r, r, long, 6).translate(
+      (i + 0.5 + (j % 2) / 2) * stepX - w / 2, (long - h) / 2, (j + 2 / 3) * stepZ - d / 2), [0x776266, 0x84696a, 0x6b5a60][(i * 2 + j) % 3]]);
+  }
+  const g = merge(parts), { position } = g.attributes;
+  g.setAttribute('drop', new THREE.Float32BufferAttribute(Array.from({ length: position.count }, (_, i) => h / 2 - position.getY(i)), 1));
+  addMesh(g, PILLARS, 0, 0, 0, group);
+}
+
+// Old boards nailed onto two beams. One of them has snapped.
+function oldBoards(group, w, h, d, p) {
+  const turned = d > w, long = turned ? d : w, wide = turned ? w : d;
+  const count = Math.max(2, Math.round(wide / 0.75)), half = wide / count / 2, snapped = Math.floor(Math.random() * count);
+  const beams = [-long * 0.3, long * 0.3];
+  for (const x of beams) {
+    if (turned) box(wide - 0.15, 0.18, 0.3, PLANK, 0, -h / 2 + 0.09, x, group);
+    else box(0.3, 0.18, wide - 0.15, PLANK, x, -h / 2 + 0.09, 0, group);
+  }
+  for (let i = 0; i < count; i++) {
+    const z = (i * 2 + 1 - count) * half, left = -long / 2 + pick(0, 0.08), right = long / 2 - pick(0, 0.08), pieces = [];
+    if (i === snapped) {
+      const at = pick(-0.15, 0.15) * long;
+      const jagged = [-1, -0.5, 0, 0.5, 1].map((t, k) => [at + (k % 2 ? 0.12 : -0.12) + pick(-0.04, 0.04), t * half]);
+      pieces.push([left, at, [[left, -half], ...jagged, [left, half]]], [at, right, [[right, -half], ...jagged, [right, half]]]);
+    } else pieces.push([left, right, [[left, -half], [right, -half], [right, half], [left, half]]]);
+
+    for (const [from, to, outline] of pieces) {
+      const x = (from + to) / 2;
+      const parts = [[cutPiece(outline.map(q => [q[0] - x, q[1]]), 0.22, 0.035, 0.025), [0xc08a55, 0xad7543, 0xcb9a66][i % 3]]];
+      for (const beam of beams) if (beam > from + 0.15 && beam < to - 0.15) for (const s of [-0.5, 0.5]) {
+        parts.push([new THREE.CylinderGeometry(0.045, 0.045, 0.04, 6).translate(beam - x, 0, s * half), 0x4d453f]);
+      }
+      const g = merge(parts);
+      g.setAttribute('drop', new THREE.Float32BufferAttribute(new Array(g.attributes.position.count).fill(Math.random() * 20), 1));
+      const board = addMesh(g, WOOD, turned ? z : x, h / 2 - pick(0, 0.03), turned ? -x : z, group);
+      if (turned) board.rotation.y = Math.PI / 2;
+      p.bits.push(board);
+    }
+  }
+}
+
+// A brick block with a deep round hole and a striped ring around it, facing the start of a lane that runs along yaw
+const stripes = merge(Array.from({ length: 12 }, (_, i) =>
+  [new THREE.TorusGeometry(1.3, 0.12, 8, 4, Math.PI / 6).rotateZ(i * Math.PI / 6).scale(1, 1, 1.6), i % 2 ? 0xffffff : 0xd9483b]));
+const bore = merge([
+  [new THREE.CylinderGeometry(1.2, 1.2, 1.96, 32, 1, true).rotateX(Math.PI / 2), 0x0d1626],
+  [new THREE.CircleGeometry(1.2, 32).translate(0, 0, -0.98), 0x0d1626],
+]);
+{
+  // The hole gets darker further in
+  const { position, color } = bore.attributes, lit = new THREE.Color(0x5a6f9a);
+  for (let i = 0; i < position.count; i++) if (position.getZ(i) > 0) color.setXYZ(i, lit.r, lit.g, lit.b);
+}
+const BORE = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+const snowLauncher = yaw => (group, w, h, d) => {
+  const wide = Math.abs(Math.sin(yaw)) > 0.5 ? d : w, y = MOUTH - h / 2;
+  const front = new THREE.Shape([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => new THREE.Vector2(sx * wide / 2, sy * h / 2)));
+  front.holes.push(new THREE.Path().absarc(0, y, 1.26, 0, Math.PI * 2, true));
+  const body = new THREE.ExtrudeGeometry(front, { depth: 1.92, bevelThickness: 0.04, bevelSize: 0.04, bevelOffset: -0.04, bevelSegments: 1, curveSegments: 16 });
+  for (const [g, material] of [
+    [body.translate(0, 0, -0.76), BRICKS],
+    [new THREE.BoxGeometry(wide, h, 0.4).translate(0, 0, -1), BRICKS],
+    [bore.clone().translate(0, y, 0.22), BORE],
+    [stripes.clone().translate(0, y, 1.2), SMOOTH],
+  ]) addMesh(g.rotateY(yaw), material, 0, 0, 0, group);
+  box(w + 0.16, 0.26, d + 0.16, SNOW, 0, h / 2 - 0.12, 0, group, 0.12);
+};
+
+// ---------- Platforms ----------
+// platform(x, top, z, width, depth, options). Everything solid is one of these.
+//   h, color, cap (color or material, null for none), capH, turf ('grass', 'snow' or 'ash')
+//   move: { axis, amp, speed } (axis is 'across', 'along' or 'up' in a lane), ice: slippery, crack: breaks when stood on
+//   fade: turns see-through when it hides the cow, hidden: only for bumping into
+//   sink: goes down while it is stood on, lava: burns
+//   look: builds something else than a plain box with a cap
+const platforms = [], faders = [];
+const DUST = { grass: 0x7fce62, snow: 0xffffff, ash: 0xa39599 };
+function platform(x, y, z, w, d, o = {}) {
+  const h = o.h ?? 1.5, capH = o.capH ?? 0.22, group = new THREE.Group();
+  const p = {
+    x, y, z, w, h, d, base: { x, y, z }, delta: new THREE.Vector3(), group,
+    move: o.move, ice: o.ice, crack: o.crack, sink: o.sink, lava: o.lava, hidden: o.hidden, fade: o.fade, turf: o.turf,
+    dust: o.dust ?? DUST[o.turf] ?? (o.ice || o.crack ? 0xd9f3ff : 0xd9cdb4),
+    fall: 0, gone: false, bits: [], flag: null, spawn: null, order: platforms.length,
+  };
+  platforms.push(p);
+  group.position.set(x, y - h / 2, z);
+  if (o.hidden) return p;
+
+  if (o.look) {
+    o.look(group, w, h, d, p);
+    for (const bit of p.bits) bit.userData.home = bit.position.clone();
+  } else {
+    box(w, h, d, o.color ?? EARTH, 0, 0, 0, group, o.r ?? 0.1);
+    if (o.cap !== null) box(w + 0.16, capH, d + 0.16, o.cap ?? TURF, 0, h / 2 + 0.01 - capH / 2, 0, group, o.r ?? 0.1);
+  }
+  if (o.fade) fadeOut(group.children, p);
+  scene.add(group);
+  return p;
+}
+
+// Gives meshes their own materials, so they can turn see-through when the space p is in the way
+function fadeOut(meshes, p) {
+  const mats = meshes.map(m => {
+    const { onBeforeCompile, customProgramCacheKey } = m.material;
+    m.material = Object.assign(m.material.clone(), { onBeforeCompile, customProgramCacheKey, transparent: true });
+    return m.material;
+  });
+  faders.push({ p, mats });
+}
+
+const HAY = { color: STRAW, cap: 0xf5d778, capH: 0.12 };
+const STONE = { color: STONEWORK, cap: 0xe4dfd2 };
+const HEDGE = { color: LEAVES, cap: null, h: 1.2, r: 0.2, fade: true };
+const GRASSY = { color: EARTH, cap: TURF, capH: 0.34, turf: 'grass' };
+const SNOWY = { color: ROCK, cap: SNOW, capH: 0.42, turf: 'snow', r: 0.18 };
+const ASHY = { color: BASALT, cap: ASH, capH: 0.36, turf: 'ash', r: 0.14 };
+const ICY = { look: iceBlock, ice: true, turf: null, h: 0.8 };
+const ICE_SHEET = { look: iceSlab, ice: true, turf: null, h: 0.8 };
+
+// Paths and gates are laid out in lanes with their own terms: x across, and depth away from the start.
+// yaw is the way a lane runs, as a camera angle: 0 is toward -z, a quarter turn is toward -x.
+function layout(ox, oz, yaw, style = {}) {
+  const c = Math.round(Math.cos(yaw)), s = Math.round(Math.sin(yaw));
+  const spot = (x, depth) => [ox + x * c - depth * s, oz - x * s - depth * c];
+  const land = (x, top, depth, w, d, o = {}) => {
+    const [px, pz] = spot(x, depth);
+    const move = o.move && { ...o.move, axis: o.move.axis === 'up' ? 'y' : (o.move.axis === 'across') === !!c ? 'x' : 'z' };
+    const p = platform(px, top, pz, c ? w : d, c ? d : w, { ...style, ...o, move });
+    if (o.checkpoint) {
+      const [fx, fz] = o.checkpoint;   // where the flag stands: across from the middle, and back toward the start
+      const at = [fx * c + fz * s, fz * c - fx * s];
+      box(0.12, 2.6, 0.12, 0xf4f4f4, at[0], p.h / 2 + 1.3, at[1], p.group);
+      p.flag = box(0.95, 0.6, 0.07, new THREE.MeshLambertMaterial(), at[0] + 0.53, p.h / 2 + 2.25, at[1], p.group);
+      // Corners start the cow in the middle, looking the way the path goes on
+      const back = o.turn === undefined ? d / 2 - 1.2 : 0;
+      p.spawn = new THREE.Vector3(px + s * back, top + 0.3, pz + c * back);
+      p.heading = o.turn ?? yaw;
+    }
+    return p;
+  };
+  // A raised block standing on ground at height base
+  const mound = (x, top, depth, w, d, base = 0, o = {}) => land(x, top, depth, w, d, { h: top - base, fade: true, ...o });
+  // The next part of a path that turns right at this depth
+  const turnRight = depth => layout(...spot(0, depth), yaw - Math.PI / 2, style);
+  return { spot, land, mound, turnRight, yaw };
+}
+
+// ---------- Things to put on platforms ----------
+// A wooden sign facing the start of whatever runs along yaw. Returns a function that changes its text.
+function makeSign(x, y, z, w, h, lines, yaw = 0, post = 0) {
+  const texture = drawTexture(512, Math.round(512 * h / w), () => {});
+  const canvas = texture.image;
+  const board = box(w + 0.24, h + 0.24, 0.16, PLANK, x, y, z, scene, 0.06);
+  board.rotation.y = yaw;
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: texture }));
+  face.position.z = 0.085;
+  board.add(face);
+  const turned = Math.abs(Math.sin(yaw)) > 0.5;
+  platform(x, y + h / 2, z, turned ? 0.3 : w, turned ? w : 0.3, { h, hidden: true });
+  if (post) box(0.22, post, 0.22, PLANK, x - Math.sin(yaw) * 0.15, y - h / 2 - post / 2, z - Math.cos(yaw) * 0.15, scene);
+  const write = lines => {
+    const c = canvas.getContext('2d');
+    c.fillStyle = '#fff6dc';
+    c.fillRect(0, 0, canvas.width, canvas.height);
+    c.fillStyle = '#3b2a1a';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.font = `bold ${Math.min(60, canvas.height / (lines.length + 1) * 0.85)}px "Trebuchet MS", sans-serif`;
+    lines.forEach((line, i) => c.fillText(line, 256, canvas.height * (i + 1) / (lines.length + 1), 480));
+    texture.needsUpdate = true;
+  };
+  write(lines);
+  return write;
+}
+
+const crownShape = merge([
+  [blob(1.45, 0, 3.1, 0), 0x4c9f42], [blob(1.05, 0.95, 2.7, 0.35), 0x57ad4a], [blob(1.0, -0.9, 2.8, -0.3), 0x458f3d],
+  [blob(0.95, 0.1, 4.3, 0.1), 0x68bd56], [blob(0.8, -0.35, 3.0, 1.0), 0x5cb24d],
+]);
+const pineShape = merge([1.5, 1.2, 0.85].flatMap((r, i) => [
+  [cone(r, 1.7, 0, 1.9 + i * 1.05, 0), [0x2f6f5a, 0x35795f, 0x3c8567][i]],
+  [cone(r * 0.72, 1.0, 0, 2.29 + i * 1.05, 0), 0xf4f9ff],
+]));
+const palmShape = merge([
+  [new THREE.CylinderGeometry(0.2, 0.27, 2.4, 7).translate(0, 3.1, 0), 0x8a6240],
+  ...Array.from({ length: 8 }, (_, i) => [new THREE.ConeGeometry(0.42, 2.3, 4).scale(1, 1, 0.16).translate(0, 1.15, 0)
+    .rotateX(Math.PI / 2 + (i % 2 ? 0.45 : 0.1)).translate(0, 4.3, 0).rotateY(i * Math.PI / 4), i % 2 ? 0x3f9a4a : 0x55b552]),
+  ...[0, 2.1, 4.2].map(a => [blob(0.2, Math.cos(a) * 0.28, 4.05, Math.sin(a) * 0.28), 0x5b3c25]),
+]);
+function tree(x, y, z, shape = crownShape) {
+  platform(x, y + 2, z, 0.6, 0.6, { h: 2, color: 0x7a5233, cap: null, r: 0.12 });
+  const crown = addMesh(shape, FACETED, x, y, z, scene);
+  crown.rotation.y = Math.random() * 6;
+  crown.scale.setScalar(pick(0.9, 1.15));
+  fadeOut([crown], { x, y: y + 5, z, w: 2.6, h: 3.6, d: 2.6 });
+}
+
+const canLabel = new THREE.MeshLambertMaterial({ map: drawTexture(1024, 224, c => {
+  c.fillStyle = '#fff6dc';
+  c.fillRect(0, 0, 1024, 224);
+  c.fillStyle = '#3f9b45';
+  c.fillRect(0, 28, 1024, 168);
+  c.fillStyle = '#ffffff';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.font = 'bold 66px "Trebuchet MS", sans-serif';
+  for (const x of [256, 768]) {   // the name, on both sides of the can
+    c.fillText('SUGARED', x, 78, 460);
+    c.fillText('GRASS', x, 150, 460);
+  }
+}) });
+const TIN = new THREE.MeshPhongMaterial({ color: 0xc3ccd4, specular: 0xffffff, shininess: 70 });
+const canGlow = new THREE.SpriteMaterial({ map: glowTexture, color: 0xfff2a8, transparent: true, opacity: 0.55, depthWrite: false });
+const canRim = new THREE.TorusGeometry(0.4, 0.035, 8, 24).rotateX(Math.PI / 2);
+// A sealed tin can of sugared grass
+function makeCan(scale) {
+  const g = new THREE.Group();
+  addMesh(new THREE.CylinderGeometry(0.4, 0.4, 0.8, 24), TIN, 0, 0.4, 0, g);
+  addMesh(new THREE.CylinderGeometry(0.41, 0.41, 0.58, 24, 1, true), canLabel, 0, 0.4, 0, g);
+  addMesh(canRim, TIN, 0, 0.03, 0, g);
+  addMesh(canRim, TIN, 0, 0.79, 0, g);
+  addMesh(canRim, TIN, 0, 0.805, 0, g).scale.set(0.7, 0.4, 0.7);   // ridge on the lid
+  const glow = new THREE.Sprite(canGlow);
+  glow.position.y = 0.4;
+  glow.scale.setScalar(2);
+  g.add(glow);
+  g.scale.setScalar(scale);
+  scene.add(g);
+  return g;
+}
+
+const sugarMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xaabbcc });
+// The giant bunch of grass at the end of a stage, with sugar crystals stuck to it
+function makeGiantGrass() {
+  const g = new THREE.Group(), blades = [];
+  for (let i = 0; i < 26; i++) {
+    const a = i * 2.4, lean = 0.12 + (i % 5) * 0.11, h = 2.4 + (i * 7 % 6) * 0.25;
+    blades.push([new THREE.ConeGeometry(0.17, h, 5).translate(0, h / 2, 0).rotateX(lean).rotateY(a)
+      .translate(Math.sin(a) * 0.35, 0, Math.cos(a) * 0.35), [0xd9ee6a, 0x9fdc5c, 0xc6e85f][i % 3]]);
+  }
+  addMesh(merge(blades), SMOOTH, 0, 0, 0, g);
+  for (let i = 0; i < 26; i++) {
+    const a = i * 2.4 + 0.2, up = 0.5 + (i * 5 % 13) / 13 * 2, r = 0.45 + up * 0.42;
+    const crystal = box(0.2, 0.2, 0.2, sugarMat, Math.sin(a) * r, up, Math.cos(a) * r, g, 0.03);
+    crystal.rotation.set(i, i * 2, 0);
+  }
+  scene.add(g);
+  return g;
+}
+
+// Teleporters: step on one to go where it leads, which is a stage, or null for the main square
+const teleporters = [];
+function makeTeleporter(x, y, z, to) {
+  const g = new THREE.Group(), color = to ? to.color : 0xffd76a;
+  g.position.set(x, y, z);
+  scene.add(g);
+  addMesh(new THREE.CylinderGeometry(1.7, 1.85, 0.16, 32), mat(0x55648a), 0, 0.08, 0, g);
+  addMesh(new THREE.CylinderGeometry(1.4, 1.4, 0.04, 32), new THREE.MeshBasicMaterial({ color }), 0, 0.18, 0, g);
+  beam(1.4, 6, color, 0.5, 0, 0.2, 0, g);
+  const rings = [0, 1, 2].map(() => {
+    const m = addMesh(new THREE.TorusGeometry(1.4, 0.05, 6, 32).rotateX(Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false }), 0, 0.2, 0, g);
+    m.castShadow = m.receiveShadow = false;
+    return m;
+  });
+  teleporters.push({ x, y, z, to, rings });
+}
+
+// ---------- Stages ----------
+const BALL_R = 1.1, BALL_SPEED = 8, BALL_EVERY = 6.4;   // snowballs: size, speed, and seconds before the same one comes again
+const MOUTH = 1.4;   // how high above its foot a launcher has its hole
+const LOBBY_Z = 37, SQUARE_W = 72, SQUARE_D = 64;   // main square: middle, width and depth
+const stages = [];
+function addStage(o) {
+  const number = stages.length + 1;
+  const stage = { ...o, ...layout(o.x, o.z, o.yaw, o.style), number, cans: [], goal: null, key: `cows-align-best-long-stage-${number}`, best: 0 };
+  try { stage.best = Number(localStorage.getItem(stage.key)) || 0; } catch {}
+  const [x, z] = stage.spot(0, 7);
+  stage.start = new THREE.Vector3(x, 0.3, z);
+  stages.push(stage);
+  return stage;
+}
+// Cans of sugared grass to collect: x, ground height, depth. A 'low' one sits on the floor of a tunnel.
+function addCans(stage, lane, list) {
+  for (const [x, y, depth, low] of list) {
+    const [wx, wz] = lane.spot(x, depth), mesh = makeCan(low ? 1.1 : 1.4);
+    mesh.position.set(wx, y, wz);
+    stage.cans.push({ x: wx, y, z: wz, mesh, hover: low ? 0 : 0.55, eaten: false });
+  }
+}
+function addGoal(stage, lane, x, y, depth) {
+  const [wx, wz] = lane.spot(x, depth), mesh = makeGiantGrass();
+  mesh.position.set(wx, y, wz);
+  beam(1.1, 45, 0xfff0a0, 0.45, 0, 0, 0, mesh);   // can be seen from the square
+  stage.goal = { x: wx, y, z: wz, mesh, eaten: false };
+}
+
+// The way back from a stage, or on to another one
+function stagePad(lane, x, y, depth, to) {
+  const [wx, wz] = lane.spot(x, depth);
+  makeTeleporter(wx, y, wz, to);
+  if (depth < 10) return;
+  const [sx, sz] = lane.spot(x, depth + 1.65);
+  makeSign(sx, y + 1.8, sz, 3, 0.8, [to ? `Stage ${to.number}` : 'Main Square'], lane.yaw, 1.5);
+}
+
+// Every stage is a path of four legs that turns right three times, around the mountain it ends on.
+// Reach of the moves, edge to edge on level ground: jump 7.6, long jump 12.4, long jump into a dive 16.9.
+// A plain jump climbs 2.7 and a milk boost 3.8, so walls that must not be skipped are 4 or higher.
+
+const FLOOR = 10;   // how far solid ground goes down below height 0, which is under water
+const solid = (lane, x, top, depth, w, d, o = {}) => lane.land(x, top, depth, w, d, { h: top + FLOOR, ...o });
+
+// A wall right across a field with one low gap at x = gap, 1.25 high: roll through
+function ridge(lane, width, base, depth, length, gap, color = ROCK) {
+  for (const s of [-1, 1]) {
+    const w = width / 2 - 2 - s * gap;
+    lane.land(s * (width / 2 - w / 2), base + 1.25, depth, w, length, { h: 1.25, cap: null, turf: null, color, fade: true });
+  }
+  lane.land(0, base + 5, depth, width, length, { h: 3.75, fade: true });
+}
+
+const ice = (lane, x, top, depth, w, long, o = {}) => lane.land(x, top, depth, w, long, { ...ICY, ...o });   // a floating block
+const iceSheet = (lane, x, top, depth, w, long, o = {}) => lane.land(x, top, depth, w, long, { ...ICE_SHEET, ...o });
+// Cracked ice and old planks break soon after they are stood on. The ice is slippery too.
+const cracked = (lane, x, top, depth, size) => ice(lane, x, top, depth, size, size, { h: 0.7, look: crackedIce, crack: true });
+const plank = (lane, x, top, depth, w, long) =>
+  lane.land(x, top, depth, w, long, { h: 0.4, look: oldBoards, turf: null, crack: true, dust: 0xb07a48 });
+
+// Snowballs that roll straight down a strip w wide, on the left, on the right or in the middle, and bounce over the
+// holes in it. They come out of a gate at the far end. Its middle hole is up above the doorway, so that ball drops down.
+// Ramps on the far side of each hole send the balls over it.
+const WHITE = 0xffffff;
+const snowballs = [], ramps = [], HOLE = 5, RAMP_LONG = 1.6, RAMP_HIGH = 0.4;
+const rampAt = past => RAMP_HIGH * (1 + past / RAMP_LONG) ** 2;   // its height, at a distance past its tip (so below 0)
+const rampShape = (() => {
+  const side = [[0, -0.2], [-RAMP_LONG, -0.2]], wide = 1.7, bevel = 0.06;
+  for (let i = 0; i <= 10; i++) side.push([(i / 10 - 1) * RAMP_LONG, rampAt((i / 10 - 1) * RAMP_LONG)]);
+  return new THREE.ExtrudeGeometry(new THREE.Shape(side.map(q => new THREE.Vector2(...q))),
+    { depth: wide - bevel * 2, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 1 })
+    .translate(0, 0, bevel - wide / 2).rotateY(-Math.PI / 2);
+})();
+// How high a ball is at a distance past the tip of a ramp. It leaves as steeply as the ramp ends, and lands past the hole.
+function hop(past) {
+  if (past <= 0) return past > -RAMP_LONG ? rampAt(past) : 0;
+  const steep = 2 * RAMP_HIGH / RAMP_LONG, flight = HOLE + 1.5;
+  return Math.max(0, RAMP_HIGH + steep * past - (RAMP_HIGH + steep * flight) * (past / flight) ** 2);
+}
+const ballShape = (() => {   // a slightly lumpy ball
+  const g = new THREE.IcosahedronGeometry(1, 8), { position, normal } = g.attributes;
+  const lumpy = v => {
+    const n = v.clone().normalize();
+    return n.multiplyScalar(BALL_R * (0.98 + 0.02 * (Math.sin(n.x * 5 + 1) + Math.sin(n.y * 6 + n.x * 2) + Math.sin(n.z * 5 + 2 - n.y * 3))));
+  };
+  for (let i = 0; i < position.count; i++) {
+    const n = new THREE.Vector3().fromBufferAttribute(position, i).normalize(), at = lumpy(n);
+    const u = new THREE.Vector3(0, 1, 0).cross(n);
+    if (u.length() < 0.1) u.set(1, 0, 0).cross(n);
+    u.normalize();
+    const v = n.clone().cross(u);
+    const slope = lumpy(n.clone().addScaledVector(u, 0.02)).sub(at).cross(lumpy(n.clone().addScaledVector(v, 0.02)).sub(at)).normalize();
+    position.setXYZ(i, at.x, at.y, at.z);
+    normal.setXYZ(i, slope.x, slope.y, slope.z);
+  }
+  g.computeBoundingSphere();
+  return g;
+})();
+function sendSnowballs(lane, top, from, to, w, holes = []) {
+  const side = w / 2 - 1.3;
+  const launcher = (x, base, width) =>
+    lane.mound(x, base + 3, to + 1.6, width, 2.4, base, { look: snowLauncher(lane.yaw), turf: null, dust: 0xffffff });
+  launcher(-side, top, 2.8);
+  launcher(side, top, 2.8);
+  launcher(0, top + 3, Math.max(2.8, side * 2 - 1.8));
+  const ramp = rampShape.clone().rotateY(lane.yaw);
+  for (const at of holes) for (const line of [-1, 0, 1]) {
+    const [x, z] = lane.spot(line * side, at + HOLE / 2 + 0.05);
+    addMesh(ramp, PACKED_SNOW, x, top, z, scene);
+    const p = lane.land(line * side, top, at + HOLE / 2 + RAMP_LONG / 2, 1.2, RAMP_LONG, { h: 0.5, hidden: true, turf: null, dust: 0xffffff });
+    ramps.push({ p, top, x, z, yaw: lane.yaw });
+  }
+  for (let i = 0; i < 4; i++) {
+    snowballs.push({ lane, top, holes, side, from: to + 1.6, length: to + 1.6 - from, late: i,
+      mesh: addMesh(ballShape, PACKED_SNOW, 0, 0, 0, scene), trip: 0, smashed: -1 });
+  }
+}
+
+// Fire jets: they flicker as a warning, then shoot up, all to one clock. `late` is a part of a turn, from 0 to 1.
+const jets = [], JET_EVERY = 2.6;
+const flameTube = (low, high, h) => new THREE.CylinderGeometry(high, low, h, 14, 5, true).translate(0, h / 2, 0);
+const flameShape = merge([[flameTube(JET_R, JET_R * 0.6, JET_HIGH), WHITE], [flameTube(JET_R * 0.5, 0.12, JET_HIGH * 0.8), WHITE]]);
+function fireRow(lane, top, depth, places, late) {
+  for (const x of places) {
+    const [wx, wz] = lane.spot(x, depth), mesh = addMesh(flameShape, FLAME, wx, top + 0.05, wz, scene);
+    mesh.castShadow = mesh.receiveShadow = false;
+    jets.push({ x: wx, y: top, z: wz, yaw: lane.yaw, late, mesh, power: 0 });
+  }
+}
+// How high a jet is right now, from 0 to 1
+function jetPower(j) {
+  const t = (worldTime / JET_EVERY + j.late) % 1;
+  if (t < 0.42) return 0;
+  if (t < 0.6) return 0.12 + 0.05 * Math.sin(worldTime * 40);
+  return Math.min(1, (t - 0.6) * 14, (1 - t) * 14);
+}
+
+// Steam vents throw the cow up. Its way up is 6 high.
+const vents = [], steamShape = flameTube(0.6, 1.05, STEAM_HIGH);
+function steamVent(lane, x, top, depth) {
+  const [wx, wz] = lane.spot(x, depth), mesh = addMesh(steamShape, STEAM, wx, top + 0.05, wz, scene);
+  mesh.castShadow = mesh.receiveShadow = false;
+  vents.push({ x: wx, y: top, z: wz });
+}
+
+const lavaLake = (lane, top, from, to, w) =>
+  lane.land(0, top, (from + to) / 2, w, to - from, { h: top + FLOOR, color: LAVA, cap: null, turf: null, lava: true, dust: 0xff9a3c, r: 0.2 });
+// Stones that sink into the lava under the cow's weight, and rafts that don't
+const sinking = (lane, x, top, depth, size) =>
+  lane.land(x, top, depth, size, size, { h: 3.4, look: rockSlab(HOT_PUMICE), sink: true, turf: null, dust: 0xa39599 });
+const raft = (lane, x, top, depth, size, move) =>
+  lane.land(x, top, depth, size, size, { h: 1.1, look: rockSlab(PUMICE), move, turf: null, dust: 0xa39599 });
+const pillar = (lane, x, top, depth, size) => solid(lane, x, top, depth, size, size, { look: pillars, turf: null, dust: 0xa39599 });
+
+// The far side of a corner, where the path turns right
+function cornerSign(lane, top, depth) {
+  const [x, z] = lane.spot(0, depth);
+  makeSign(x, top + 1.9, z, 2.4, 1, ['→'], lane.yaw, 1.4);
+}
+
+function fence(lane, x, top, depth, w, d) {
+  lane.land(x, top, depth, w, d, { h: 0.8, hidden: true, turf: null });
+  const [fx, fz] = lane.spot(x, depth);
+  const along = d > w, length = Math.max(w, d), count = Math.round(length / 3);
+  for (const y of [0.3, 0.62]) box(along ? 0.1 : length, 0.13, along ? length : 0.1, PLANK, fx, top - 0.8 + y, fz, scene, 0.03);
+  for (let i = 0; i <= count; i++) {
+    const t = (i / count - 0.5) * (length - 0.2);
+    box(0.24, 0.95, 0.24, PLANK, fx + (along ? 0 : t), top - 0.33, fz + (along ? t : 0), scene, 0.05);
+  }
+}
+
+function plant(lane, shape, spots) {
+  for (const [x, y, depth] of spots) {
+    const [tx, tz] = lane.spot(x, depth);
+    tree(tx, y, tz, shape);
+  }
+}
+
+// ---------- Stage 1: Sugar Hills ----------
+const hills = addStage({ place: 'Sugar Hills', x: 0, z: -30, yaw: 0, style: GRASSY, color: 0x8dff9a });
+const hillsTop = hills.turnRight(107).turnRight(128).turnRight(73);   // its last leg
+{
+  const a = hills, b = a.turnRight(107), c = b.turnRight(128), d = hillsTop;
+
+  // First leg: a field with mounds up to the next one. The mound on the right needs a milk boost.
+  solid(a, 0, 0, 13, 36, 26);
+  a.mound(-9, 2, 14, 4.5, 4.5);
+  a.mound(-9, 4.2, 20.5, 4.5, 4.5);
+  a.mound(10, 3.2, 19, 4, 4);
+  // Two dirt ridges with their gaps on opposite sides
+  solid(a, 0, 6.4, 39, 36, 26, { checkpoint: [2.5, 10.5] });
+  ridge(a, 36, 6.4, 35.5, 3, -10, 0x8a5a38);
+  ridge(a, 36, 6.4, 45, 6, 10, 0x8a5a38);
+  makeSign(a.spot(-14.5, 0)[0], 8.2, a.spot(0, 32.5)[1], 3.6, 1, ['Shift or Q: roll'], 0, 1.3);
+  // Stream
+  a.land(0, 6.4, 59.5, 3.2, 3.2, { h: 1.2, move: { axis: 'across', amp: 6, speed: 1.2 } });
+  solid(a, 6, 8.2, 68, 2.3, 2.3);
+  solid(a, -4, 9.8, 73.5, 2.3, 2.3);
+  // A wall with a slow lift on the left, or two milk boosts on the right
+  solid(a, 0, 8.6, 88, 26, 16, { checkpoint: [2.5, 5.5] });
+  a.land(-8, 11.4, 92.8, 3.6, 3.6, { h: 1.2, move: { axis: 'up', amp: 2.2, speed: 1.1 } });
+  a.mound(8, 11.6, 90, 3, 3, 8.6);
+  solid(a, 0, 14.6, 107, 24, 22, { checkpoint: [2.5, 8], turn: b.yaw });
+  cornerSign(a, 14.6, 116.5);
+
+  // Second leg: a bridge of old planks that break
+  [0, 3.5, -1, 3, -2].forEach((x, i) => plank(b, x, 14.4 - i * 0.7, 14.8 + i * 5.2, 2.6, 2.2));
+  solid(b, 0, 11, 50, 22, 18, { checkpoint: [2.5, 7] });
+  // A gap for a long jump into a dive. The slow way is the ferry.
+  b.land(5.5, 10.8, 65.5, 3.2, 3.2, { h: 1.2, move: { axis: 'along', amp: 3.5, speed: 0.9 } });
+  solid(b, -4, 11, 74.5, 5, 5);
+  solid(b, 5.5, 11, 74.5, 2.4, 2.4);
+  solid(b, 3, 13, 82, 2.3, 2.3);
+  solid(b, -3.5, 15, 88, 2.3, 2.3);
+  solid(b, 3.5, 17, 93.5, 2.3, 2.3);
+  // Two lifts that go opposite ways
+  b.land(-3, 17, 102, 3, 3, { h: 1.2, move: { axis: 'up', amp: 2, speed: 1.4 } });
+  b.land(3.5, 17, 110, 3, 3, { h: 1.2, move: { axis: 'up', amp: -2, speed: 1.4 } });
+  solid(b, 0, 16, 128, 22, 20, { checkpoint: [2.5, 7], turn: c.yaw });
+  cornerSign(b, 16, 136.5);
+
+  // Third leg: islands that swing past each other, then a long tunnel
+  [1, -1, 1].forEach((side, i) =>
+    c.land(0, 16 + i * 0.6, 18.5 + i * 8.5, 3, 3, { h: 1.2, move: { axis: 'across', amp: side * 6, speed: 1.4 } }));
+  solid(c, 0, 16.4, 51, 26, 24, { checkpoint: [2.5, 10] });
+  ridge(c, 26, 16.4, 50, 9, -6, 0x8a5a38);
+  // A wall one milk boost high. The mound on the left is the slow way up.
+  c.mound(-10.5, 18, 59.5, 3.2, 3.2, 16.4);
+  makeSign(c.spot(7, 0)[0], 18.2, c.spot(0, 61.5)[1], 5, 1.3, ['Too high? Jump, Shift or Q,', 'then Space: milk boost'], c.yaw, 1.3);
+  solid(c, 0, 19.6, 73, 22, 20, { checkpoint: [2.5, 7], turn: d.yaw });
+  cornerSign(c, 19.6, 81.5);
+
+  // Last leg: planks and pillars, then up the side of the mountain
+  plank(d, 2.5, 20.2, 18, 2.6, 2.6);
+  solid(d, -4, 21.8, 25, 2.3, 2.3);
+  plank(d, 3, 21.4, 32, 2.6, 2.6);
+  solid(d, -3, 20, 39, 2.3, 2.3);
+  d.land(5, 19.2, 46.5, 3, 3, { h: 1.2, move: { axis: 'along', amp: 3.2, speed: 1 } });
+  solid(d, 0, 18.5, 56, 5, 5);
+  solid(d, 0, 17.5, 69, 26, 14, { checkpoint: [2.5, 5] });
+  d.mound(9, 19.7, 67, 3.6, 3.6, 17.5);
+  d.mound(10, 21.9, 73.2, 3.2, 3.2, 17.5);
+  d.land(0, 22.8, 72.5, 3.2, 3.2, { h: 1.2, move: { axis: 'across', amp: 4.5, speed: 1.1 } });
+  d.mound(-9.5, 24.6, 72.5, 3.2, 3.2, 17.5);
+  solid(d, 0, 26.8, 87, 24, 22);
+
+  fence(a, 0, 0.8, 0.3, 35, 0.3);
+  for (const s of [-1, 1]) {
+    fence(a, s * 17.7, 0.8, 13, 0.3, 25.8);
+    fence(a, s * 17.7, 7.2, 39, 0.3, 25.8);
+  }
+  plant(a, crownShape, [[-15, 0, 5], [15, 0, 6], [-15.5, 0, 23], [-15, 6.4, 50], [-11, 8.6, 82.5], [11, 8.6, 82.5], [-10, 14.6, 98], [-10, 14.6, 115.5]]);
+  plant(b, crownShape, [[-9, 11, 43], [9, 11, 43.5], [-9, 16, 136], [-9, 16, 120]]);
+  plant(c, crownShape, [[11, 16.4, 41], [-11, 16.4, 41], [-9, 19.6, 81], [9, 19.6, 65]]);
+  plant(d, crownShape, [[-11, 17.5, 64], [-9.5, 26.8, 95.5], [9.5, 26.8, 95.5], [-10, 26.8, 79], [10, 26.8, 79]]);
+
+  addCans(hills, a, [[-9, 2, 14], [10, 3.2, 19], [-10, 6.4, 35.5, 'low'], [15.5, 6.4, 40.2], [8, 11.6, 90]]);
+  addCans(hills, b, [[-1, 13, 25.2], [8, 11, 55], [5.5, 11, 74.5], [9, 16, 124]]);
+  addCans(hills, c, [[-6, 16.4, 50, 'low'], [10, 16.4, 58.5], [-9, 19.6, 68]]);
+  addCans(hills, d, [[-4, 21.8, 25], [10, 21.9, 73.2], [-9.5, 24.6, 72.5]]);
+  addGoal(hills, d, 0, 26.8, 88);
+
+  stagePad(a, 6, 0, 3, null);
+  stagePad(d, -4, 26.8, 94.5, null);
+}
+
+// ---------- Stage 2: Frosty Peaks ----------
+const peaks = addStage({ place: 'Frosty Peaks', x: -66, z: 22.5, yaw: Math.PI / 2, style: SNOWY, color: 0x8ddcff, flakes: { color: 0xffffff, way: 1 } });
+const peaksTop = peaks.turnRight(137).turnRight(128).turnRight(104);
+{
+  const a = peaks, b = a.turnRight(137), c = b.turnRight(128), d = peaksTop;
+  // A slippery bridge with snow along both sides, resting on a rock pier that shows below it
+  const iceBridge = (lane, top, from, to, w) => {
+    const middle = (from + to) / 2, long = to - from;
+    iceSheet(lane, 0, top, middle, w, long);
+    lane.land(0, top - 0.45, middle, w + 1, 1.8, { h: top - 0.45 + FLOOR });
+    for (const s of [-1, 1]) {
+      const [x, z] = lane.spot(s * (w / 2 - 0.05), middle), turned = Math.abs(Math.sin(lane.yaw)) > 0.5;
+      box(turned ? long : 0.4, 0.24, turned ? 0.4 : long, SNOW, x, top, z, scene, 0.11);
+    }
+  };
+
+  // A long bare strip with holes in it that snowballs roll down
+  const snowballRun = (lane, top, from, to, w, holes) => {
+    let start = from;
+    for (const end of [...holes.map(at => at - HOLE / 2), to]) {
+      solid(lane, 0, top, (start + end) / 2, w, end - start);
+      start = end + HOLE;
+    }
+    sendSnowballs(lane, top, from, to, w, holes);
+  };
+
+  // First leg: a frozen pond and slippery blocks
+  solid(a, 0, 0, 9, 28, 18);
+  iceSheet(a, 7, 0.05, 9.5, 9, 8, { h: 0.4, look: frozenPond });
+  ice(a, 3, 0, 24, 3.6, 3.6);
+  ice(a, -1, 0.7, 31, 3.6, 3.6);
+  ice(a, -5, 1.4, 38.5, 3.6, 3.6);
+  ice(a, 1, 2.8, 45.5, 3.6, 3.6);
+  ice(a, 6.5, 4.2, 52, 3.6, 3.6);
+  // The island off to the right needs a long jump
+  solid(a, 0, 4.2, 64, 20, 14, { checkpoint: [2.5, 5] });
+  solid(a, 20.5, 4.8, 64, 5, 5);
+  // Cracked ice
+  [-3, 4, -4, 4, 0].forEach((x, i) => cracked(a, x, 5.2 + i * 1.4, 76 + i * 6.5, 2.8));
+  // An ice bridge with two low gates: roll through
+  solid(a, 0, 11, 108.5, 9, 6, { checkpoint: [3, 1.5] });
+  iceBridge(a, 11, 111.5, 126, 3);
+  for (const depth of [116, 122]) iceSheet(a, 0, 15.8, depth, 6, 1.2, { h: 3.55, ice: false, fade: true });
+  solid(a, 0, 11, 137, 24, 22, { checkpoint: [2.5, 8], turn: b.yaw });
+  cornerSign(a, 11, 146.5);
+
+  // Second leg: snowballs, then up a wall by way of a sliding ice block
+  snowballRun(b, 11, 12, 54, 9, [25, 38]);
+  solid(b, 0, 11, 65, 26, 22, { checkpoint: [6, 6.5] });
+  b.mound(-9, 13.2, 61, 4, 4, 11);
+  b.mound(-9.5, 15.4, 68.5, 4, 4, 11);
+  b.mound(9, 14.2, 66, 2.4, 2.4, 11);
+  ice(b, 0, 16.2, 70, 4, 4, { move: { axis: 'across', amp: 4, speed: 1 } });
+  solid(b, 0, 18.4, 83, 14, 14, { checkpoint: [2.5, 5] });
+  // Ice floes swinging past each other
+  ice(b, 0, 18.4, 97, 4, 4, { move: { axis: 'across', amp: 6, speed: 1.1 } });
+  ice(b, 0, 19, 105.5, 4, 4, { move: { axis: 'across', amp: -6, speed: 1.1 } });
+  ice(b, 4, 20.4, 113, 3, 3);
+  solid(b, 0, 20, 128, 24, 22, { checkpoint: [2.5, 8], turn: c.yaw });
+  cornerSign(b, 20, 137.5);
+
+  // Third leg: a gap for a long jump into a dive, or the ferry, and cracked ice on the way down
+  ice(c, -6, 19.8, 18.5, 3, 3, { move: { axis: 'along', amp: 3.2, speed: 0.9 } });
+  solid(c, 0, 20, 28, 5, 5);
+  cracked(c, 5, 19.4, 35.5, 2.8);
+  cracked(c, -2, 18.2, 40.5, 2.8);
+  cracked(c, 4, 17, 46, 2.8);
+  solid(c, 0, 15, 53, 5, 5);
+  // Two ice lifts that go opposite ways
+  ice(c, -4, 15.8, 61, 3.4, 3.4, { move: { axis: 'up', amp: 2, speed: 1.4 } });
+  ice(c, 3, 16.6, 68.5, 3.4, 3.4, { move: { axis: 'up', amp: -2, speed: 1.4 } });
+  solid(c, 0, 17, 83, 24, 20, { checkpoint: [2.5, 8] });
+  ridge(c, 24, 17, 82, 9, 7);
+  c.mound(-10, 18.6, 90.5, 3.2, 3.2, 17);
+  solid(c, 0, 20.2, 104, 24, 22, { checkpoint: [2.5, 8], turn: d.yaw });
+  cornerSign(c, 20.2, 113.5);
+
+  // Last leg: a narrower snowball run, then up the side of the mountain
+  snowballRun(d, 20.2, 12, 50, 8, [21, 30, 39]);
+  solid(d, 0, 20.2, 61, 26, 22, { checkpoint: [6, 6.5] });
+  d.mound(9, 22.4, 58, 3.6, 3.6, 20.2);
+  cracked(d, 10, 24.4, 65, 3.8);
+  ice(d, 0, 25.2, 67, 4, 4, { move: { axis: 'across', amp: 4, speed: 1 } });
+  d.mound(-9.5, 27, 67, 3, 3, 20.2);
+  solid(d, 0, 29.2, 83, 24, 22);
+
+  plant(a, pineShape, [[-11, 0, 4], [-12, 0, 13], [-6, 0, 15], [12.5, 0, 3.5], [12.6, 0, 16], [-8, 4.2, 69], [8, 4.2, 69.5], [-10, 11, 128], [-10, 11, 146]]);
+  plant(b, pineShape, [[-11, 11, 56], [11, 11, 57], [5.5, 18.4, 88], [-10, 20, 137], [-10, 20, 119]]);
+  plant(c, pineShape, [[-10, 17, 75], [10.5, 17, 74.5], [-10, 20.2, 113], [10, 20.2, 95]]);
+  plant(d, pineShape, [[-11, 20.2, 53], [11, 20.2, 52.5], [-10, 29.2, 75], [10, 29.2, 75], [-9.5, 29.2, 91], [9.5, 29.2, 91.5]]);
+
+  // A snow cow by the first field
+  const [sx, sz] = a.spot(-7, 8.5);
+  const snowCow = addMesh(merge([
+    [blob(0.95, 0, 0.8, 0, 2), 0xf4f9ff], [blob(0.7, 0, 1.95, 0, 2), 0xf4f9ff], [blob(0.5, 0, 2.85, 0.05, 2), 0xf4f9ff],
+    [blob(0.27, 0, 2.72, 0.42, 2, 0.7), 0xf3a6b0], [blob(0.06, 0.18, 3.0, 0.48), 0x222222], [blob(0.06, -0.18, 3.0, 0.48), 0x222222],
+    [cone(0.08, 0.35, 0.25, 3.4, 0), 0xe8d9b0], [cone(0.08, 0.35, -0.25, 3.4, 0), 0xe8d9b0],
+    [new THREE.TorusGeometry(0.46, 0.1, 8, 20).rotateX(Math.PI / 2).translate(0, 2.42, 0), 0xd9483b],
+  ]), SMOOTH, sx, 0, sz, scene);
+  snowCow.rotation.y = a.yaw - 0.4;
+  platform(sx, 3.2, sz, 1.5, 1.5, { h: 3.2, hidden: true });
+
+  addCans(peaks, a, [[7, 0.05, 9.5], [1, 2.8, 45.5], [20.5, 4.8, 64], [4, 9.4, 95.5]]);
+  addCans(peaks, b, [[-3, 11, 31.5], [3, 11, 46], [9, 14.2, 66], [4, 20.4, 113]]);
+  addCans(peaks, c, [[-2, 18.2, 40.5], [7, 17, 82, 'low'], [10, 17, 90.5]]);
+  addCans(peaks, d, [[2.5, 20.2, 34.5], [10, 24.4, 65], [-9.5, 27, 67]]);
+  addGoal(peaks, d, 0, 29.2, 83);
+
+  stagePad(a, 6, 0, 2.6, null);
+  stagePad(d, -4, 29.2, 91, null);
+}
+
+// ---------- Stage 3: Mount Moocano ----------
+const volcano = addStage({ place: 'Mount Moocano', x: 66, z: 22.5, yaw: -Math.PI / 2, style: ASHY, color: 0xffa25e, flakes: { color: 0xff7a24, way: -1 } });
+const smoke = [];
+let crater;
+{
+  const a = volcano, b = a.turnRight(125), c = b.turnRight(126), d = c.turnRight(97);
+  const mound = (lane, x, top, depth, size, base) => lane.mound(x, top, depth, size, size, base, { look: pillars, turf: null, dust: 0xa39599 });
+
+  // First leg: stones that sink into a lava lake
+  solid(a, 0, 0, 8, 30, 16);
+  lavaLake(a, -1.3, 16, 52, 26);
+  sinking(a, -2, 0, 20.8, 3.4);
+  sinking(a, 3, 0, 27.6, 3.4);
+  sinking(a, -1.5, 0, 34.4, 3.4);
+  pillar(a, 4, 0.6, 41, 3);
+  sinking(a, 0, 0.4, 47.6, 3.4);
+  // A cliff that only a steam vent gets the cow up, and another vent to try it on the left
+  solid(a, 0, 1.2, 61, 26, 18, { checkpoint: [2.5, 7] });
+  steamVent(a, 0, 1.2, 65.5);
+  mound(a, -9, 6.2, 57, 3, 1.2);
+  steamVent(a, -9, 1.2, 62);
+  // A causeway with rows of fire jets
+  solid(a, 0, 6.6, 76, 24, 12, { checkpoint: [2.5, 4.5] });
+  solid(a, 0, 6.6, 98, 7, 32);
+  [88, 94.5, 101, 107.5].forEach((depth, i) => fireRow(a, 6.6, depth, [-2.3, 0, 2.3], i * 0.35 % 1));
+  solid(a, 0, 6.6, 125, 24, 22, { checkpoint: [2.5, 8], turn: b.yaw });
+  cornerSign(a, 6.6, 134.5);
+
+  // Second leg: up basalt pillars. The one with a vent throws the cow to the last.
+  lavaLake(b, 4.4, 12, 50, 26);
+  pillar(b, -3, 8, 17.5, 2.6);
+  pillar(b, 3.2, 10, 23.2, 2.6);
+  pillar(b, -2.5, 12, 29, 2.6);
+  pillar(b, 3, 11, 36, 3.6);
+  steamVent(b, 3, 11, 36);
+  pillar(b, -1.5, 15.8, 43.5, 4);
+  solid(b, 0, 14, 58, 22, 16, { checkpoint: [2.5, 6] });
+  // More sinking stones, smaller now, then fire again
+  lavaLake(b, 13, 66, 97, 24);
+  [-3, 2.5, -2.5, 2.5].forEach((x, i) => sinking(b, x, 14 + i * 0.3, 70.8 + i * 6.4, 2.8));
+  solid(b, 0, 16, 104, 9, 14, { checkpoint: [2.5, 5.5] });
+  fireRow(b, 16, 102.5, [-3.3, -1.1, 1.1, 3.3], 0);
+  fireRow(b, 16, 107.5, [-3.3, -1.1, 1.1, 3.3], 0.5);
+  solid(b, 0, 16, 126, 24, 22, { checkpoint: [2.5, 8], turn: c.yaw });
+  cornerSign(b, 16, 135.5);
+
+  // Third leg: rafts, a tunnel with fire at both ends, and a cliff with a vent
+  lavaLake(c, 14.2, 12, 33, 24);
+  raft(c, 0, 16.2, 17.5, 3.4, { axis: 'across', amp: 5, speed: 1.2 });
+  raft(c, 0, 16.6, 26, 3.4, { axis: 'across', amp: -5, speed: 1.2 });
+  solid(c, 0, 16.6, 44, 24, 22, { checkpoint: [2.5, 9] });
+  ridge(c, 24, 16.6, 43, 7, -6, BASALT);
+  fireRow(c, 16.6, 38.3, [-7, -5], 0);
+  fireRow(c, 16.6, 47.7, [-7, -5], 0.6);
+  steamVent(c, 6, 16.6, 51.5);
+  solid(c, 0, 22, 64, 22, 18, { checkpoint: [2.5, 7] });
+  // A gap for a dive out of the steam, or a long jump into a dive. The slow way is the raft.
+  steamVent(c, 0, 22, 71.2);
+  raft(c, -6.5, 22.2, 79.5, 3.2, { axis: 'along', amp: 3, speed: 0.9 });
+  solid(c, 0, 23.4, 97, 24, 22, { checkpoint: [2.5, 8], turn: d.yaw });
+  cornerSign(c, 23.4, 106.5);
+
+  // Last leg: a bit of everything, then up the side of the mountain
+  lavaLake(d, 21.6, 12, 43, 26);
+  sinking(d, -3, 23.4, 17, 3);
+  pillar(d, 3, 25, 23, 2.6);
+  pillar(d, -2.5, 24.4, 30, 3.6);
+  steamVent(d, -2.5, 24.4, 30);
+  pillar(d, 3, 29.4, 36.5, 3.4);
+  solid(d, 0, 27, 52, 26, 18, { checkpoint: [2.5, 7] });
+  mound(d, 9, 29.5, 50, 3.6, 27);
+  mound(d, 9.5, 32, 57, 3.2, 27);
+  raft(d, 0, 33, 56.5, 3.4, { axis: 'across', amp: 4.5, speed: 1.1 });
+  mound(d, -9.5, 34.9, 56.5, 3.2, 27);
+  // The crater, with the grass on an island in the middle
+  solid(d, 0, 37.1, 64, 26, 6, { checkpoint: [2.5, 1] });
+  solid(d, 0, 37.1, 84, 26, 6);
+  for (const s of [-1, 1]) solid(d, s * 10, 37.1, 74, 6, 14);
+  lavaLake(d, 35.4, 67, 81, 14);
+  solid(d, 0, 37.1, 74, 5, 5);
+  fireRow(d, 35.4, 69.2, [-2.2, 0, 2.2], 0);
+
+  plant(a, palmShape, [[-12.5, 0, 3], [12.5, 0, 12.5], [-12, 0, 13], [12.6, 0, 3.5], [10.5, 1.2, 55], [-10.5, 6.6, 73], [10.5, 6.6, 79], [-10, 6.6, 117], [-10, 6.6, 133.5]]);
+  plant(b, palmShape, [[9, 14, 53], [-9, 14, 64], [-10, 16, 118], [-10, 16, 134.5]]);
+  plant(c, palmShape, [[10, 16.6, 35], [9, 22, 58], [-9, 22, 70], [-10, 23.4, 89], [-10, 23.4, 106]]);
+  plant(d, palmShape, [[-11, 27, 46], [11.5, 27, 45], [-11, 37.1, 84.5], [11, 37.1, 84.5]]);
+
+  addCans(volcano, a, [[-10, 0, 8.5], [4, 0.6, 41], [-9, 6.2, 57], [-2.4, 6.6, 97.7]]);
+  addCans(volcano, b, [[-2.5, 12, 29], [8, 14, 60], [0, 16, 105]]);
+  addCans(volcano, c, [[-6, 16.6, 43, 'low'], [9.5, 16.6, 50.5], [9, 22, 67]]);
+  addCans(volcano, d, [[3, 29.4, 36.5], [-9, 27, 48], [9.5, 32, 57], [10, 37.1, 74]]);
+  addGoal(volcano, d, 0, 37.1, 74);
+
+  stagePad(a, 6, 0, 2.6, null);
+  stagePad(d, 0, 37.1, 84, null);
+
+  // Lava running down the side that faces the square, and smoke out of the crater
+  const [cx, cz] = d.spot(0, 74), [fx, fz] = d.spot(-13, 74);
+  box(0.5, 37.1 - WATER_Y, 5, LAVA, fx, (37.1 + WATER_Y) / 2 + 0.03, fz, scene, 0.2);
+  crater = { x: cx, y: 35.4, z: cz };
+  for (let i = 0; i < 16; i++) {
+    const puff = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture, color: 0x6f6669, transparent: true, depthWrite: false }));
+    scene.add(puff);
+    smoke.push(puff);
+  }
+}
+// From each summit on to the next stage
+stagePad(hillsTop, 4, 26.8, 94.5, peaks);
+stagePad(peaksTop, 4, 29.2, 91, volcano);
+
+// ---------- Main square (the lobby) ----------
+const MILK = 0xfffdf2;
+
+// Ground, paving and hedges, with gaps for the teleporters
+const NORTH = LOBBY_Z - SQUARE_D / 2 + 0.6, WEST = -SQUARE_W / 2 + 0.6, SIDE_GATE = 22.5;
+platform(0, 0, LOBBY_Z, SQUARE_W, SQUARE_D, { h: 10, color: paintedColor(0x9a8f80, layers(0xb8ab90)), cap: paintedColor(0xe3d6bb, patches('0.9', '1.04', '0.6')), r: 0.15 });
+{
+  const slab = paintedColor(0xd3c4a4, patches('0.88', '1.06', '1.8')), slabs = [], across = SQUARE_W / 4 - 1, deep = SQUARE_D / 4 - 1;
+  for (let i = -across; i <= across; i++) for (let j = -deep; j <= deep; j++) if ((i + j) % 2) slabs.push([i * 2, 0.005, LOBBY_Z + j * 2]);
+  instanced(roundedBox(1.9, 0.06, 1.9, 0.03), slab, slabs, (o, color) => {
+    o.rotation.y = 0;
+    color.setScalar(pick(0.94, 1.04));
+  }).receiveShadow = true;
+
+  const south = LOBBY_Z + SQUARE_D / 2 - 0.6, half = SQUARE_W / 2 - 3;
+  platform(0, 1.2, south, SQUARE_W, 1.2, HEDGE);
+  for (const s of [-1, 1]) platform(s * (3 + half / 2), 1.2, NORTH, half, 1.2, HEDGE);
+  for (const x of [WEST, -WEST]) for (const [a, b] of [[NORTH + 0.65, SIDE_GATE - 3], [SIDE_GATE + 3, south - 0.65]]) {
+    platform(x, 1.2, (a + b) / 2, 1.2, b - a, HEDGE);
+  }
+}
+
+// A gap in the hedge with a teleporter, looking out over the water at its stage
+function gate(stage, x, z, signSide) {
+  const { spot, land, yaw } = layout(x, z, stage.yaw);
+  land(0, 0, 2.15, 6.4, 3.2, { ...STONE, h: 1.4 });   // balcony
+  makeTeleporter(x, 0, z, stage);
+  for (const s of [-1, 1]) {
+    land(s * 2.5, 2.4, 0, 1, 1, { ...STONE, h: 2.4 });
+    const [px, pz] = spot(s * 2.5, 0);
+    addMesh(blob(0.42, px, 2.85, pz, 2), new THREE.MeshBasicMaterial({ color: stage.color }), 0, 0, 0, scene);
+  }
+  land(signSide * 5.8, 0.6, -2.6, 4.8, 0.6, { ...HAY, h: 0.6 });
+  const [sx, sz] = spot(signSide * 5.8, -2.6);
+  stage.writeSign = makeSign(sx, 1.65, sz, 4.4, 1.7, [''], yaw);
+}
+gate(hills, 0, NORTH, 1);
+gate(peaks, WEST, SIDE_GATE, 1);
+gate(volcano, -WEST, SIDE_GATE, -1);
+
+// Milk fountain: a basin with eight sides to wade in, and a bowl on a pillar that spills over into it
+const POOL_Y = 0.72, SPLASH = 1.85;   // height of the milk, and how far from the middle the streams land
+const MILKY = { color: MILK, specular: 0x888888, shininess: 60 };
+let milkPool;
+{
+  const slice = Math.PI / 4;
+  // Spins an outline of [distance from the middle, height], going up the outside and down the inside
+  const spin = outline => {
+    const g = new THREE.LatheGeometry(outline.map(q => new THREE.Vector2(...q)), 8).rotateY(slice / 2).toNonIndexed();
+    g.computeVertexNormals();
+    return g;
+  };
+  const stone = 0xcfc8ba, pale = 0xece6d8;
+  addMesh(merge([
+    [spin([[2.85, 0], [2.85, 0.16], [2.6, 0.22], [2.55, 0.6], [2.85, 0.7]]), stone],
+    [spin([[2.85, 0.7], [2.9, 0.74], [2.9, 0.88], [2.86, 0.92], [2.42, 0.92], [2.36, 0.86], [2.36, 0.4]]), pale],
+    [spin([[0.95, 0.4], [0.9, 0.86], [0.5, 1], [0.36, 1.3], [0.4, 1.75], [0.7, 2], [1.3, 2.12]]), stone],
+    [spin([[1.3, 2.12], [1.42, 2.18], [1.42, 2.3], [1.38, 2.34], [1.2, 2.34], [1.1, 2.2]]), pale],
+  ]), CARVED, 0, 0, LOBBY_Z, scene);
+
+  // Rings spread out from where the streams land
+  const surface = painted(new THREE.MeshPhongMaterial(MILKY), `
+    float around = mod(atan(vSpot.z, vSpot.x) + 0.3927, 0.7854) - 0.3927;
+    float away = length(length(vSpot.xz) * vec2(cos(around), sin(around)) - vec2(${SPLASH}, 0.0));
+    float ripple = sin(away * 18.0 - clock * 8.0) * (1.0 - smoothstep(0.1, 0.8, away));
+    diffuseColor.rgb *= mix(vec3(0.84, 0.87, 0.95), vec3(1.0), 0.6 + 0.4 * ripple);`);
+  const pool = r => new THREE.CircleGeometry(r, 8).rotateX(-Math.PI / 2).rotateY(slice / 2);
+  milkPool = addMesh(pool(2.4), surface, 0, POOL_Y, LOBBY_Z, scene);
+  addMesh(pool(1.2), surface, 0, 2.29, LOBBY_Z, scene);
+
+  // Eight streams over the sides of the bowl, and a dome of milk welling up in the middle
+  const path = [[1.1, 2.28]];
+  for (let t = 0; t <= 1.001; t += 0.125) path.push([1.3 + (SPLASH - 1.3) * t, 2.36 + 0.25 * t - 1.93 * t * t]);
+  const stream = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(path.map(([x, y]) => new THREE.Vector3(x, y, 0))), 16, 0.12, 8);
+  const falls = merge([
+    ...Array.from({ length: 8 }, (_, i) => [stream.clone().rotateY(i * slice), MILK]),
+    [new THREE.LatheGeometry([[0.62, 2.2], [0.6, 2.5], [0.5, 2.8], [0.34, 3], [0.15, 3.1], [0, 3.13]].map(q => new THREE.Vector2(...q)), 20), MILK],
+  ]);
+  addMesh(falls, painted(new THREE.MeshPhongMaterial(MILKY), `
+    float flow = noise3(vec3(vSpot.x * 7.0, vSpot.y * 2.2 + clock * 7.0, vSpot.z * 7.0));
+    diffuseColor.rgb *= mix(vec3(0.76, 0.82, 0.94), vec3(1.0), smoothstep(0.25, 0.6, flow));`), 0, 0, LOBBY_Z, scene);
+
+  // What it is made of for bumping into: the floor, the rim, then the pillar, bowl and dome
+  const solid = (x, top, z, w, d, h) => platform(x, top, LOBBY_Z + z, w, d, { h, hidden: true, dust: MILK });
+  for (const [w, d] of [[3.6, 3.6], [4.7, 2], [2, 4.7]]) solid(0, 0.45, 0, w, d, 0.45);
+  for (let i = 0; i < 24; i++) {
+    const a = i * Math.PI / 12, r = 2.44 / Math.cos(((i + 1) % 3 - 1) * Math.PI / 12);
+    solid(Math.cos(a) * r, 0.92, Math.sin(a) * r, 0.64, 0.64, 0.92);
+  }
+  solid(0, 2.1, 0, 0.9, 0.9, 2.1);
+  for (const [w, d] of [[1.9, 1.9], [2.6, 1.1], [1.1, 2.6]]) solid(0, 2.34, 0, w, d, 0.26);
+  solid(0, 3.1, 0, 0.7, 0.7, 0.8);
+}
+
+// ---------- Practice areas ----------
+// One for every move and everything tricky in the stages. They all run away from the south side of the square.
+{
+  const SOUTH = LOBBY_Z + SQUARE_D / 2 - 8;   // leaves room for the camera behind the cow
+  const yard = layout(0, SOUTH, 0, HAY);
+  const bale = (x, top, depth, w, d) => yard.mound(x, top, depth, w, d);
+
+  // A colored floor for each area
+  const floor = (color, x, from, to, w) =>
+    box(w, 0.05, to - from, color, x, 0.035, yard.spot(x, (from + to) / 2)[1], scene, 0.02).castShadow = false;
+
+  // East side: jumping, then rolling
+  floor(0x9fd68a, 12.5, 7, 25.5, 7);
+  floor(0xf2b880, 12.5, 29, 49, 7);
+  [1.6, 3.6, 5.6].forEach((top, i) => bale(12.5, top, 13 + i * 5, 4, 3));
+  for (const [depth, long] of [[33, 3], [43, 9]]) {   // a short tunnel and a long one
+    for (const s of [-1, 1]) yard.land(12.5 + s * 2, 1.25, depth, 1.4, long, { h: 1.25, fade: true });
+    yard.land(12.5, 2.25, depth, 5.4, long, { h: 1, fade: true });
+  }
+  // Gaps of 8, 10 and 13.5
+  floor(0x8fc4ea, 21.7, 2.5, 54, 7);
+  bale(21.7, 1.6, 7.5, 4.4, 7);
+  bale(21.7, 1.6, 20.75, 4.4, 3.5);
+  bale(21.7, 1.6, 34.25, 4.4, 3.5);
+  bale(21.7, 1.6, 51.5, 4.4, 4);
+  // Moving platforms
+  floor(0xc3aee8, 31, 2.5, 36, 8);
+  const slide = (x, top, depth, axis, amp, speed) => yard.land(x, top, depth, 3, 3, { h: 0.8, move: { axis, amp, speed } });
+  bale(31, 1.6, 5, 4, 4);
+  slide(31, 1.8, 11.5, 'across', 2, 1.2);
+  slide(31, 2.1, 17, 'along', 1.7, 1.2);
+  bale(31, 2.4, 22.5, 4, 4);
+  slide(31, 3.4, 28, 'up', 1.8, 1.1);
+  bale(31, 5, 33.5, 4, 4);
+  // Fire jets, and a steam vent below a high bale
+  floor(0xf0a184, 12.5, 49.4, 55, 7);
+  fireRow(yard, 0.06, 51.3, [10.2, 12.5, 14.8], 0);
+  floor(0xf0a184, 31, 47.8, 55, 8);
+  steamVent(yard, 31, 0.06, 49.6);
+  bale(31, 5.2, 53.2, 4.4, 3);
+
+  // West side: things that break
+  floor(0xe0a08c, -12.5, 2.5, 33, 7);
+  bale(-12.5, 1.8, 5, 4, 4);
+  [1.2, -1.2, 1.2].forEach((x, i) => plank(yard, x - 12.5, 2, 9.6 + i * 4, 2.4, 2.2));
+  [-1.2, 1.2].forEach((x, i) => cracked(yard, x - 12.5, 2, 21.6 + i * 4, 2.4));
+  bale(-12.5, 1.8, 30.5, 4, 4);
+  // Ice: a rink, then slippery blocks
+  floor(0xbcd6ea, -21.7, 2.5, 33.5, 7.4);
+  iceSheet(yard, -21.7, 0.09, 10, 5.4, 10, { h: 0.4, look: frozenPond });
+  ice(yard, -20.7, 1.6, 19.5, 3.4, 3.4);
+  ice(yard, -22.7, 3.2, 25, 3.4, 3.4);
+  bale(-21.7, 4, 31, 4, 4);
+  // Snowballs
+  floor(0xe9f1f8, -31, 2.5, 34.5, 8.4);
+  sendSnowballs(layout(-31, SOUTH, 0, STONE), 0, 4, 31, 7);
+  for (const s of [-1, 1]) yard.land(-31 + s * 3.8, 0.5, 17.5, 0.5, 27, { h: 0.5 });
+  // Steps that are each one milk boost high
+  floor(0xf5bccb, -20, 45, 53, 22);
+  [3.1, 6.2, 9.3].forEach((top, i) => bale(-12.5 - i * 7.5, top, 49, 5, 5));
+
+  for (const [x, depth] of [[17.2, 47], [26.4, 24], [25.7, 51], [-17.2, 24], [-26.4, 27], [6.5, 3], [-6.5, 52]]) tree(x, 0, yard.spot(x, depth)[1]);
+}
+
+// ---------- Grass, flowers, rocks and icicles ----------
+{
+  // Random free spots on top of some platforms, `perArea` for each square unit
+  const spotsOn = (grounds, perArea) => grounds.flatMap(p => {
+    const spots = [];
+    for (let i = Math.round(p.w * p.d * perArea); i > 0; i--) {
+      const x = p.x + (Math.random() - 0.5) * (p.w - 0.2), z = p.z + (Math.random() - 0.5) * (p.d - 0.2);
+      const covered = platforms.some(q => q !== p && q.y > p.y + 0.03 && q.y - q.h < p.y + 0.5 &&
+        Math.abs(x - q.x) < q.w / 2 + 0.1 && Math.abs(z - q.z) < q.d / 2 + 0.1);
+      const onPad = [...teleporters, ...jets, ...vents].some(t => Math.abs(t.y - p.y) < 1 && Math.hypot(x - t.x, z - t.z) < 2);
+      if (!covered && !onPad) spots.push([x, p.y, z]);
+    }
+    return spots;
+  });
+  const still = platforms.filter(p => p.turf && !p.move);
+  const grass = still.filter(p => p.turf === 'grass'), snow = still.filter(p => p.turf === 'snow');
+  const big = p => p.w > 9 && p.d > 9;
+
+  // Blades of grass that sway, and bend away from the cow
+  const blade = new THREE.ConeGeometry(0.075, 0.9, 3, 1, true).translate(0, 0.45, 0), tint = [];
+  for (let i = 0; i < blade.attributes.position.count; i++) {
+    blade.attributes.normal.setXYZ(i, 0, 1, 0);   // lit like the ground, so the lawn looks soft
+    const shade = 0.62 + 0.6 * blade.attributes.position.getY(i);
+    tint.push(shade, shade, shade);
+  }
+  blade.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
+  const lawnMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  lawnMat.onBeforeCompile = s => {
+    Object.assign(s.uniforms, { clock, cowSpot });
+    s.vertexShader = 'uniform float clock; uniform vec3 cowSpot;\n' + s.vertexShader.replace('#include <project_vertex>', `
+      vec4 mvPosition = instanceMatrix * vec4(transformed, 1.0);
+      float up = position.y * position.y;
+      float wind = sin(clock * 1.7 + mvPosition.x * 0.35 + mvPosition.z * 0.22) * 0.16 + sin(clock * 3.3 + mvPosition.x * 1.1) * 0.05;
+      mvPosition.xz += vec2(1.0, 0.4) * wind * up;
+      vec3 away = mvPosition.xyz - cowSpot;
+      float press = (1.0 - smoothstep(0.3, 1.4, length(away.xz))) * step(abs(away.y), 1.2) * up;
+      mvPosition.xz += normalize(away.xz + 0.001) * press * 0.45;
+      mvPosition.y -= press * 0.3;
+      mvPosition = modelViewMatrix * mvPosition;
+      gl_Position = projectionMatrix * mvPosition;`);
+  };
+  instanced(blade, lawnMat, spotsOn(grass, 3.4), (o, color) => {
+    o.rotation.set(pick(-0.25, 0.25), pick(0, 6.28), pick(-0.25, 0.25));
+    o.scale.setScalar(pick(0.35, 0.8));
+    color.setHSL(pick(0.27, 0.33), 0.55, pick(0.4, 0.52));
+  }).receiveShadow = true;
+
+  const flowers = spotsOn(grass.filter(big), 0.06), sizes = flowers.map(() => pick(0.8, 1.3));
+  const petals = [];
+  for (let i = 0; i < 5; i++) petals.push([blob(0.13, 0.15, 0.62, 0, 1, 0.4).rotateY(i * Math.PI * 0.4), 0xffffff]);
+  instanced(merge(petals), SMOOTH, flowers, (o, color, i) => {
+    o.scale.setScalar(sizes[i]);
+    color.set([0xffffff, 0xffd84a, 0xff8fbd, 0xb79af0, 0xff7a5c][i % 5]);
+  }).castShadow = true;
+  instanced(merge([[blob(0.09, 0, 0.65, 0), 0xffc62e], [new THREE.CylinderGeometry(0.025, 0.03, 0.6, 5).translate(0, 0.3, 0), 0x3f8f3f]]),
+    SMOOTH, flowers, (o, color, i) => o.scale.setScalar(sizes[i]));
+
+  for (const [grounds, light] of [[still.filter(p => p.turf !== 'ash'), 0.65], [still.filter(p => p.turf === 'ash'), 0.3]]) {
+    const rocks = instanced(blob(1, 0, 0.2, 0, 0, 0.7), new THREE.MeshLambertMaterial({ flatShading: true }),
+      spotsOn(grounds.filter(big), 0.012), (o, color) => {
+        o.scale.set(pick(0.2, 0.5), pick(0.2, 0.45), pick(0.2, 0.5));
+        color.setHSL(0.6, 0.06, pick(light - 0.1, light + 0.1));
+      });
+    rocks.castShadow = rocks.receiveShadow = true;
+  }
+
+  // Icicles under the edges of everything snowy
+  const hanging = platforms.filter(p => p.turf === 'snow').flatMap(p =>
+    Array.from({ length: Math.round((p.w + p.d) * 0.7) }, () => {
+      const alongX = Math.random() < p.w / (p.w + p.d), side = Math.random() < 0.5 ? -1 : 1, t = Math.random() - 0.5;
+      return [p.x + (alongX ? t * p.w : side * (p.w / 2 + 0.02)), p.y - 0.38, p.z + (alongX ? side * (p.d / 2 + 0.02) : t * p.d)];
+    }));
+  instanced(new THREE.ConeGeometry(0.09, 1, 5).rotateX(Math.PI).translate(0, -0.5, 0),
+    new THREE.MeshPhongMaterial({ color: 0xcdeefc, specular: 0xffffff, shininess: 90, transparent: true, opacity: 0.85 }),
+    hanging, o => o.scale.set(1, pick(0.3, 1.1), 1));
+}
+
+// The rings that jets and vents come out of
+const nozzle = (inside, rim) => merge([
+  [new THREE.TorusGeometry(0.82, 0.13, 6, 16).rotateX(Math.PI / 2).translate(0, 0.04, 0), rim],
+  [new THREE.CircleGeometry(0.8, 16).rotateX(-Math.PI / 2).translate(0, 0.03, 0), inside],
+]);
+instanced(nozzle(0xff8a2a, 0x453a40), SMOOTH, jets.map(j => [j.x, j.y, j.z]), () => {});
+instanced(nozzle(0xf3f7fa, 0xd6cdc8), SMOOTH, vents.map(v => [v.x, v.y, v.z]), () => {});
+
+// Foam where land meets the water
+const foamMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 });
+const foam = platforms.filter(p => !p.hidden && !p.move && !p.crack && p.y - p.h < WATER_Y).map(p => {
+  const m = addMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), foamMat, p.x, WATER_Y + 0.05, p.z, scene);
+  m.castShadow = m.receiveShadow = false;
+  return { m, w: p.w, d: p.d };
+});
+
+// Falling snow or rising embers, wrapped around the camera
+const SNOW_SPAN = 44, flakeWay = { value: 1 };
+const snowMat = new THREE.PointsMaterial({ map: glowTexture, size: 0.32, transparent: true, opacity: 0, depthWrite: false });
+snowMat.onBeforeCompile = s => {
+  Object.assign(s.uniforms, { clock, flakeWay });
+  s.vertexShader = 'uniform float clock; uniform float flakeWay;\n' + s.vertexShader.replace('#include <begin_vertex>', `
+    vec3 fall = position * ${SNOW_SPAN}.0;
+    fall += vec3(sin(clock * 0.8 + position.z * 40.0) * 0.8 + clock * 1.2, -clock * (2.2 + position.x * 1.5) * flakeWay, cos(clock * 0.6 + position.x * 40.0) * 0.8);
+    vec3 transformed = cameraPosition + mod(fall - cameraPosition, ${SNOW_SPAN}.0) - ${SNOW_SPAN / 2}.0;`);
+};
+const snowfall = new THREE.Points(new THREE.BufferGeometry().setAttribute('position',
+  new THREE.Float32BufferAttribute(Array.from({ length: 2700 }, Math.random), 3)), snowMat);
+snowfall.frustumCulled = false;
+scene.add(snowfall);
+
+// ---------- Cow (built facing +z, feet at y = 0) ----------
+const BLACK = 0x2a2a2a, PINK = 0xf3a6b0;
+// The cow is made of sharp-edged blocks, unlike the rounded world
+const block = (w, h, d, color, x, y, z, parent) => addMesh(new THREE.BoxGeometry(w, h, d), mat(color), x, y, z, parent);
+const cow = new THREE.Group();
+cow.rotation.order = 'YXZ';   // turn first, then tip forward, so rolls follow the way it faces
+scene.add(cow);
+const torso = new THREE.Group();
+cow.add(torso);
+block(0.9, 0.8, 1.5, WHITE, 0, 0.95, 0, torso);
+block(0.42, 0.52, 0.55, BLACK, 0.25, 1.1, 0.3, torso);
+block(0.42, 0.5, 0.6, BLACK, -0.25, 1.0, -0.35, torso);
+block(0.4, 0.42, 0.52, BLACK, 0.1, 1.15, -0.5, torso);
+block(0.4, 0.2, 0.35, PINK, 0, 0.5, -0.3, torso);
+block(0.2, 0.2, 0.14, 0xf2c230, 0, 0.92, 0.84, torso);
+
+const legs = [[-0.3, 0.55], [0.3, 0.55], [-0.3, -0.55], [0.3, -0.55]].map(([x, z]) => {
+  const leg = new THREE.Group();
+  leg.position.set(x, 0.58, z);
+  block(0.24, 0.45, 0.24, WHITE, 0, -0.22, 0, leg);
+  block(0.26, 0.15, 0.26, BLACK, 0, -0.505, 0, leg);
+  cow.add(leg);
+  return leg;
+});
+
+const head = new THREE.Group();
+head.position.set(0, 1.4, 0.8);
+cow.add(head);
+block(0.6, 0.6, 0.55, WHITE, 0, 0, 0.1, head);
+block(0.52, 0.3, 0.25, PINK, 0, -0.16, 0.45, head);
+for (const s of [-1, 1]) {
+  block(0.07, 0.08, 0.03, 0xa85a68, s * 0.12, -0.13, 0.58, head);
+  block(0.1, 0.15, 0.04, BLACK, s * 0.18, 0.1, 0.38, head);
+  block(0.26, 0.14, 0.08, BLACK, s * 0.42, 0.14, 0, head);
+  block(0.09, 0.22, 0.09, 0xe8d9b0, s * 0.2, 0.4, 0.02, head);
+}
+
+const tail = new THREE.Group();
+tail.position.set(0, 1.28, -0.76);
+block(0.08, 0.6, 0.08, WHITE, 0, -0.3, 0, tail);
+block(0.15, 0.2, 0.15, BLACK, 0, -0.66, 0, tail);
+torso.add(tail);
+
+let fountainClock = 0;
+function animateLobby(dt) {
+  milkPool.position.y = POOL_Y + Math.sin(worldTime * 2.5) * 0.012;
+  for (fountainClock += dt; fountainClock > 1 / 25; fountainClock -= 1 / 25) {
+    const a = Math.floor(Math.random() * 8) * Math.PI / 4;
+    toss(MILK, Math.cos(a) * SPLASH, POOL_Y + 0.08, LOBBY_Z + Math.sin(a) * SPLASH, 1.8, 2.5 + Math.random() * 1.5, 0.35, 0.8);
+  }
+}
+
+// ---------- Crumbs, dust and milk drops ----------
+const crumbShape = new THREE.IcosahedronGeometry(0.085, 1);
+const crumbs = Array.from({ length: 160 }, () => {
+  const m = addMesh(crumbShape, mat(WHITE), 0, 0, 0, scene);
+  m.visible = false;
+  return { m, v: new THREE.Vector3(), life: 0, size: 1 };
+});
+let nextCrumb = 0;
+// Throws one bit from (x, y, z), upward at speed vy and sideways by up to half of spread
+function toss(color, x, y, z, spread, vy, life, size = 1) {
+  const c = crumbs[nextCrumb++ % crumbs.length];
+  c.m.material = mat(color);
+  c.m.position.set(x, y, z);
+  c.v.set((Math.random() - 0.5) * spread, vy, (Math.random() - 0.5) * spread);
+  c.life = life;
+  c.size = size;
+  c.m.visible = true;
+}
+function burst(x, y, z, n, color, size = 1.3) {
+  for (let i = 0; i < n; i++) toss(color, x, y + 0.4, z, 6, 3 + Math.random() * 4, 0.7, size);
+}
+function kickDust(n, color) {
+  for (let i = 0; i < n; i++) toss(color, pos.x, pos.y + 0.1, pos.z, 5, 1 + Math.random() * 2, 0.35, 1.2);
+}
+// One drop of milk, straight down from the udder
+function squirt() {
+  toss(MILK, pos.x - Math.sin(facing) * 0.3, pos.y + 0.35, pos.z - Math.cos(facing) * 0.3,
+    2.5, -6 - Math.random() * 5, 0.5, 1.2);
+}
+
+// ---------- Sound ----------
+let audio;
+function tone(type, from, to, length, volume = 0.12, delay = 0) {
+  audio ??= new AudioContext();
+  const t = audio.currentTime + delay;
+  const osc = audio.createOscillator(), filter = audio.createBiquadFilter(), gain = audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, t);
+  osc.frequency.exponentialRampToValueAtTime(to, t + length);
+  filter.type = 'lowpass';
+  filter.frequency.value = 900;
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(volume, t + 0.03);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
+  osc.connect(filter).connect(gain).connect(audio.destination);
+  osc.start(t);
+  osc.stop(t + length + 0.05);
+}
+const sfx = {
+  jump: () => tone('triangle', 220, 480, 0.18),
+  roll: () => tone('triangle', 300, 120, 0.3),
+  longJump: () => tone('triangle', 260, 640, 0.35),
+  dive: () => tone('triangle', 520, 200, 0.3),
+  milk: () => { tone('sawtooth', 900, 180, 0.22, 0.09); tone('triangle', 240, 560, 0.2); },
+  eat: () => { tone('square', 500, 260, 0.08); tone('square', 620, 300, 0.09, 0.12, 0.1); },
+  warp: () => { tone('sine', 220, 880, 0.6, 0.18); tone('triangle', 330, 1320, 0.6, 0.08, 0.08); },
+  check: () => { tone('triangle', 520, 520, 0.12); tone('triangle', 780, 780, 0.2, 0.12, 0.12); },
+  moo: () => { tone('sawtooth', 130, 175, 0.35, 0.3); tone('sawtooth', 175, 95, 1.1, 0.3, 0.3); },
+  crack: () => { tone('square', 800, 300, 0.06, 0.08); tone('square', 650, 200, 0.07, 0.08, 0.1); },
+  smash: () => { tone('square', 190, 50, 0.2, 0.16); tone('triangle', 700, 150, 0.12); },
+  hit: () => { tone('sawtooth', 260, 80, 0.25, 0.16); },
+  burn: () => { tone('sawtooth', 700, 90, 0.4, 0.14); tone('square', 1400, 300, 0.25, 0.05, 0.05); },
+  steam: () => { tone('sawtooth', 160, 900, 0.35, 0.1); tone('triangle', 260, 760, 0.4); },
+};
+
+// ---------- Game state ----------
+const SPEED = 8, CRAWL_SPEED = 3.5, JUMP = 12, GRAVITY = 30;
+const ROLL_SPEED = 13, ROLL_TIME = 0.45, ROLL_REST = 0.25;   // rest = pause before the next roll
+const LONG_JUMP_SPEED = 14;                    // forward speed of a jump out of a roll
+const DIVE_SPEED = 15, DIVE_HOP = 3;           // forward speed of a dive, and the small lift it starts with
+const MILK_BOOST = 8, MILK_TIME = 0.25;        // upward speed of the milk boost, and seconds of squirting
+const VENT_BOOST = 19;                         // upward speed out of a steam vent
+const SINK_SPEED = 1, RISE_SPEED = 1.5;        // how fast stones go down under the cow, and back up without it
+const R = 0.55, H = 1.5, LOW_H = 1;            // cow collision half-width, height, and height while rolling or diving
+const HEAD_REACH = 1, HEAD_R = 0.32;           // how far the head sits in front of the body, and its half-width
+const HEAD_BOTTOM = 1, HEAD_TOP = 1.7;         // head height range while standing
+const LOW_HEAD_BOTTOM = 0.4;                   // while low, the head spans from here up to LOW_H
+const CRACK_TIME = 0.75, CRACK_BACK = 3.2;     // seconds until cracked ice falls, and until it is back
+const CRACK_OPEN = 0.07;                       // how far its plates come apart before that
+const CAMERA_DISTANCE = 10;
+const pos = new THREE.Vector3(), vel = new THREE.Vector3(), spawn = new THREE.Vector3();
+const camTarget = new THREE.Vector3();
+let state = 'play', time = 0, worldTime = 0;   // state: 'play', 'warp' (being teleported) or 'win'
+let stage = null;                              // the stage being played, or null in the main square
+let reached = -1;                              // order of the last checkpoint reached
+let warpTo = null, warpTime = 0;               // where a teleporter is sending the cow, and for how long so far
+let ground = null, coyote = 0, jumpBuffer = 0;
+let facing = Math.PI, walk = 0, squash = 0;
+let low = false, height = H, lowPose = 0, divePose = 0;   // the poses ease between 0 and 1
+let rollTime = -1, rollBuffer = 0, spin = 1;         // rolling while rollTime > 0; spin runs 0 to 1 over a somersault
+let milkTime = 0;                                    // squirting milk while above 0
+let safeTime = 0;                                    // snowballs and fire can't hit while above 0
+// 'normal', 'long' (jump out of a roll), 'dive' (roll in mid-air), 'milk' (jump out of a dive), 'steam' (out of a vent)
+// or 'hit' (by a snowball or fire)
+let jumpKind = 'normal';
+let spawnYaw = 0, yawGoal = null;                    // the way the path runs from the spawn, and where the camera is turning to
+let yaw = 0, pitch = 0.42, room = CAMERA_DISTANCE;   // room = how far back the camera sits right now
+
+function showCard(title, text, prompt) {
+  $('title').textContent = title;
+  $('text').textContent = text;
+  $('prompt').textContent = prompt;
+  $('overlay').classList.remove('hidden');
+}
+
+const eatenCans = () => stage.cans.filter(t => t.eaten).length;
+function updateHud() {
+  $('place').textContent = stage ? `Stage ${stage.number}: ${stage.place}` : 'Main Square';
+  $('cans').classList.toggle('hidden', !stage);
+  if (stage) $('cans').textContent = `Canned sugared grass: ${eatenCans()} / ${stage.cans.length}`;
+}
+
+function respawn() {
+  pos.copy(spawn);
+  vel.set(0, 0, 0);
+  ground = null;
+  coyote = jumpBuffer = 0;
+  low = false;
+  height = H;
+  rollTime = -1;
+  rollBuffer = milkTime = 0;
+  safeTime = 1;
+  spin = 1;
+  jumpKind = 'normal';
+  facing = spawnYaw + Math.PI;
+  yawGoal = spawnYaw;
+}
+
+function updateStageSign(s) {
+  s.writeSign([`Stage ${s.number}: ${s.place}`, s.best ? `Best: ${s.best.toFixed(1)}s` : 'No time yet']);
+}
+
+function enterSquare() {
+  stage = null;
+  spawn.set(0, 0.3, LOBBY_Z + 13);
+  spawnYaw = 0;
+}
+
+// A fresh run: clock at zero, all the grass back, checkpoints cleared
+function startRun(s) {
+  stage = s;
+  spawn.copy(s.start);
+  spawnYaw = s.yaw;
+  time = 0;
+  reached = -1;
+  for (const t of [s.goal, ...s.cans]) { t.eaten = false; t.mesh.visible = true; }
+  for (const p of platforms) {
+    if (p.flag) p.flag.material.color.set(0xd9483b);
+    if (p.crack) mend(p);
+  }
+}
+
+// Spins the cow up into a white flash; the main loop then calls play()
+function startWarp(to) {
+  state = 'warp';
+  warpTo = to;
+  warpTime = 0;
+  vel.set(0, 0, 0);
+  sfx.warp();
+  $('flash').classList.add('on');
+}
+
+function showBanner() {
+  $('bannerStage').textContent = `Stage ${stage.number}`;
+  $('bannerPlace').textContent = stage.place;
+  const el = $('banner');
+  el.classList.remove('show');
+  void el.offsetWidth;   // restarts the animation
+  el.classList.add('show');
+}
+
+// Puts the cow at the start of a stage, or in the main square if there is none
+function play(to) {
+  if (to) { startRun(to); showBanner(); } else enterSquare();
+  if (to?.flakes) {
+    snowMat.color.set(to.flakes.color);
+    flakeWay.value = to.flakes.way;
+  }
+  updateHud();
+  respawn();
+  camTarget.set(pos.x, pos.y + 1.4, pos.z);
+  yaw = spawnYaw;
+  pitch = to ? 0.42 : 0.24;   // flatter in the square, to show the summits
+  room = CAMERA_DISTANCE;
+  resume();
+}
+
+function resume() {
+  jumpBuffer = rollBuffer = 0;
+  state = 'play';
+  $('flash').classList.remove('on');
+  $('overlay').classList.add('hidden');
+}
+
+function win() {
+  const { goal } = stage;
+  state = 'win';
+  jumpKind = 'normal';
+  rollTime = Math.min(rollTime, 0);
+  vel.set(0, 0, 0);
+  goal.eaten = true;
+  goal.mesh.visible = false;
+  burst(goal.x, goal.y + 1, goal.z, 40, 0xb9e65a, 2);
+  burst(goal.x, goal.y + 1, goal.z, 25, WHITE, 1.5);
+  sfx.moo();
+  const record = !stage.best || time < stage.best;
+  if (record) {
+    stage.best = time;
+    try { localStorage.setItem(stage.key, time); } catch {}
+    updateStageSign(stage);
+  }
+  const eaten = eatenCans(), all = stage.cans.length;
+  showCard(`Stage ${stage.number} clear!`,
+    `Time: ${time.toFixed(1)}s${record ? ' (new best!)' : ''}\nCanned sugared grass: ${eaten} / ${all}` +
+    (eaten === all ? '\nOne very full cow.' : ''),
+    'Click to keep exploring, R to run again, L for the main square');
+}
+
+// ---------- Input ----------
+const keys = new Set();
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+  if (e.repeat) return;
+  keys.add(e.code);
+  if (e.code === 'KeyL') { play(null); return; }
+  if (e.code === 'KeyR') { play(stage); return; }
+  if (e.code === 'Space') jumpBuffer = 0.12;
+  if (['ShiftLeft', 'ShiftRight', 'KeyQ'].includes(e.code)) rollBuffer = 0.12;
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => { keys.clear(); dragging = false; });
+$('overlay').addEventListener('click', resume);
+
+let dragging = false;
+renderer.domElement.addEventListener('pointerdown', e => {
+  dragging = true;
+  renderer.domElement.setPointerCapture(e.pointerId);
+});
+addEventListener('pointerup', () => dragging = false);
+addEventListener('pointercancel', () => dragging = false);
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  yawGoal = null;
+  yaw -= e.movementX * 0.006;
+  pitch = THREE.MathUtils.clamp(pitch + e.movementY * 0.005, 0.08, 1.3);
+});
+
+const down = (...codes) => state === 'play' && codes.some(c => keys.has(c)) ? 1 : 0;
+
+// ---------- Moving things ----------
+function movePlatforms(dt) {
+  worldTime += dt;
+  clock.value = worldTime;
+  for (const p of platforms) {
+    if (p.move) {
+      const { axis, speed, amp } = p.move, v = p.base[axis] + Math.sin(worldTime * speed) * amp;
+      p.delta[axis] = v - p[axis];
+      p[axis] = v;
+      p.group.position.set(p.x, p.y - p.h / 2, p.z);
+    }
+    if (p.sink) {
+      const v = ground === p ? p.y - SINK_SPEED * dt : Math.min(p.base.y, p.y + RISE_SPEED * dt);
+      p.delta.y = v - p.y;
+      p.y = v;
+      p.group.position.y = p.y - p.h / 2;
+    }
+    if (p.fall !== 0) crumble(p, dt);
+  }
+  for (const b of snowballs) rollSnowball(b);
+  for (const j of jets) {
+    j.power = jetPower(j);
+    j.mesh.visible = j.power > 0;
+    j.mesh.scale.y = j.power || 1;
+  }
+}
+
+// Cracked ice and planks shake, fall apart into the water, and later grow back. The cracks in ice open up first.
+// p.fall counts up from 0 once it is stood on, and from below 0 while growing back.
+function crumble(p, dt) {
+  const growing = p.fall < 0;
+  p.fall += dt;
+  if (growing) {
+    if (p.fall >= 0) mend(p); else p.group.scale.setScalar(1 + p.fall / 0.3);
+  } else if (p.fall < CRACK_TIME) {
+    p.group.position.x = p.x + Math.sin(p.fall * 70) * 0.05;
+    if (p.ice) p.bits.forEach((bit, i) => scatter(bit, i, CRACK_OPEN * Math.sqrt(p.fall / CRACK_TIME)));
+  } else if (p.fall < CRACK_BACK) {
+    const t = p.fall - CRACK_TIME;
+    if (p.ice && !p.gone) burst(p.x, p.y, p.z, 12, p.dust, 1.6);
+    p.gone = true;
+    p.group.position.y = p.y - p.h / 2 - 14 * t ** 2;
+    p.bits.forEach((bit, i) => scatter(bit, i, p.ice ? CRACK_OPEN + t : t));
+  } else {
+    mend(p);
+    p.fall = -0.3;
+    p.group.scale.setScalar(0.01);
+  }
+}
+// Moves one bit of a broken platform away from the others, for t seconds of falling
+function scatter(bit, i, t) {
+  const { x, y, z } = bit.userData.home;
+  bit.position.set(x * (1 + t), y - (i % 3) * 3 * t * t, z * (1 + t));
+  bit.rotation.x = t * (i % 2 ? 2 : -2);
+  bit.rotation.z = t * (i % 3 - 1) * 2;
+}
+function mend(p) {
+  p.fall = 0;
+  p.gone = false;
+  p.group.scale.setScalar(1);
+  p.group.position.set(p.x, p.y - p.h / 2, p.z);
+  p.bits.forEach((bit, i) => scatter(bit, i, 0));
+}
+
+// Snowballs roll down their run and burst at the end. Where one is depends only on the time.
+const rollAxis = new THREE.Vector3();
+function rollSnowball(b) {
+  const t = worldTime / BALL_EVERY + 1 - b.late / 4, trip = Math.floor(t), run = (t - trip) * BALL_EVERY * BALL_SPEED;
+  const rolling = run < b.length && b.smashed !== trip, m = b.mesh;
+  if (m.visible && !rolling && b.smashed !== b.trip) burst(m.position.x, m.position.y, m.position.z, 10, WHITE, 2);
+  b.trip = trip;
+  m.visible = rolling;
+  if (!rolling) return;
+  const line = [-1, 1, 0][(trip * 4 + b.late) % 3];   // each ball takes the next line: left, right, middle
+  const [x, z] = b.lane.spot(line * b.side, b.from - run);
+  const fallen = Math.min(Math.max((run - 1.5) / (line ? 1.4 : 4.5), 0), 1);   // drops out of the hole
+  const above = ((line ? 0 : 3) + MOUTH - BALL_R) * (1 - fallen ** 2);
+  const bounce = Math.max(0, ...b.holes.map(at => hop(at + HOLE / 2 - (b.from - run))));
+  m.position.set(x, b.top + BALL_R + bounce + above, z);
+  m.scale.setScalar(Math.min(0.2 + run, 1));
+  m.setRotationFromAxisAngle(rollAxis.set(Math.cos(b.lane.yaw), 0, -Math.sin(b.lane.yaw)), run / BALL_R);
+}
+
+// Knocked back toward the start of a lane
+function knock(way) {
+  jumpKind = 'hit';
+  rollTime = Math.min(rollTime, 0);
+  vel.set(Math.sin(way) * 10, 8, Math.cos(way) * 10);
+  ground = null;
+  coyote = 0;
+  safeTime = 0.8;
+  squash = 0.3;
+}
+
+function touchFire() {
+  if (safeTime > 0) return;
+  const j = jets.find(j => j.power > 0.5 && Math.hypot(pos.x - j.x, pos.z - j.z) < JET_R + 0.4 &&
+    pos.y < j.y + JET_HIGH * 0.85 * j.power && pos.y + height > j.y);
+  if (!j) return;
+  knock(j.yaw);
+  burst(pos.x, pos.y + 0.5, pos.z, 14, 0xff9a3c, 1.6);
+  sfx.burn();
+}
+
+function touchSnowballs() {
+  for (const b of snowballs) {
+    const at = b.mesh.position;
+    if (!b.mesh.visible || Math.hypot(pos.x - at.x, pos.y + 0.6 - at.y, pos.z - at.z) > BALL_R + 0.45) continue;
+    if (rollTime > 0 || jumpKind === 'dive') {
+      b.smashed = b.trip;
+      burst(at.x, at.y, at.z, 18, WHITE, 2.2);
+      sfx.smash();
+    } else if (safeTime <= 0) {
+      knock(b.lane.yaw);
+      sfx.hit();
+    }
+  }
+}
+
+// ---------- Physics ----------
+const overXZ = (p, r) => !p.gone && Math.abs(pos.x - p.x) < p.w / 2 + r && Math.abs(pos.z - p.z) < p.d / 2 + r;
+// Being within 0.3 of the top doesn't count as a wall, so near-miss jumps still land.
+const isWall = p => pos.y < p.y - 0.3 && pos.y + height > p.y - p.h + 0.1 && overXZ(p, R);
+// Something overhead that is too low to stand up under
+const isLowCeiling = p => pos.y < p.y - p.h &&
+  ((pos.y + H > p.y - p.h && overXZ(p, R)) || (pos.y + HEAD_TOP > p.y - p.h && headOverXZ(p)));
+
+// Puts the cow back outside the walls it just moved into, or that just moved into it, along one axis
+const inWall = (p, axis, size) => p[size] / 2 + R - Math.abs(pos[axis] - p[axis]);
+function stopAtWalls(axis, size) {
+  for (const p of platforms) {
+    if (!isWall(p) || inWall(p, axis, size) > 0.3) continue;   // this deep, it didn't come in along this axis
+    pos[axis] = p[axis] + (pos[axis] < p[axis] ? -1 : 1) * (p[size] / 2 + R + 0.001);
+    vel[axis] = 0;
+  }
+}
+// Slides the cow out from under a lift that has come down on it, by the shortest way
+function slideOut() {
+  const p = platforms.find(isWall);
+  if (!p) return;
+  const outX = inWall(p, 'x', 'w'), outZ = inWall(p, 'z', 'd'), axis = outX < outZ ? 'x' : 'z';
+  pos[axis] += (pos[axis] < p[axis] ? -1 : 1) * Math.min(Math.min(outX, outZ) + 0.001, 0.06);
+}
+
+// The head is a second, smaller box in front of the body. It is tucked in during a somersault.
+const headTucked = () => rollTime > 0 || spin < 1;
+const headX = () => pos.x + Math.sin(facing) * HEAD_REACH;
+const headZ = () => pos.z + Math.cos(facing) * HEAD_REACH;
+const headTop = () => pos.y + (low ? LOW_H : HEAD_TOP);
+const headBottom = () => pos.y + (low ? LOW_HEAD_BOTTOM : HEAD_BOTTOM);
+const headOverXZ = p => !p.gone && Math.abs(headX() - p.x) < p.w / 2 + HEAD_R && Math.abs(headZ() - p.z) < p.d / 2 + HEAD_R;
+
+// Backs the cow away from anything its head is poking into, including when it turns toward a wall
+function pushHeadOut() {
+  for (const p of platforms) {
+    if (headBottom() >= p.y - 0.1 || headTop() <= p.y - p.h + 0.1 || !headOverXZ(p)) continue;
+    // Shortest way out on each axis, always toward the side the body is on
+    const dirX = pos.x < p.x ? -1 : 1, dirZ = pos.z < p.z ? -1 : 1;
+    const outX = p.w / 2 + HEAD_R - dirX * (headX() - p.x);
+    const outZ = p.d / 2 + HEAD_R - dirZ * (headZ() - p.z);
+    const axis = outX < outZ ? 'x' : 'z';
+    const dir = axis === 'x' ? dirX : dirZ;
+    const before = pos[axis];
+    pos[axis] += dir * Math.min(Math.min(outX, outZ) + 0.001, 0.12);   // capped, so big corrections slide instead of jump
+    if (platforms.some(isWall)) { pos[axis] = before; continue; }      // no room behind: let the head clip
+    if (vel[axis] * dir < 0) vel[axis] = 0;
+  }
+}
+
+// Keeps the top of each solid ramp as high as its slope is under the cow, so it can walk up and down smoothly.
+// The height eases to nothing past the tip and the sides, so jumps that only just reach the edge still land.
+function slopeRamps() {
+  for (const { p, top, x, z, yaw: way } of ramps) {
+    const past = (pos.x - x) * Math.sin(way) + (pos.z - z) * Math.cos(way);
+    const aside = Math.abs((pos.x - x) * Math.cos(way) - (pos.z - z) * Math.sin(way));
+    const along = past < -RAMP_LONG ? 0 : past <= 0 ? rampAt(past) : RAMP_HIGH * Math.max(0, 1 - past / 0.5);
+    const before = p.y;
+    p.y = top + along * Math.min(1, Math.max(0, (1.1 - aside) / 0.4));
+    if (ground === p && vel.y <= 0) pos.y += Math.min(0, p.y - before);   // stay on it on the way down
+  }
+}
+
+function step(dt) {
+  safeTime -= dt;
+  if (ground) {
+    pos.add(ground.delta);   // ride along with a moving platform
+    jumpKind = 'normal';
+    if (ground.crack && ground.fall === 0) {
+      ground.fall = 1e-6;
+      sfx.crack();
+    }
+  }
+
+  // Camera-relative movement
+  const f = down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown');
+  const s = down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft');
+  let mx = -Math.sin(yaw) * f + Math.cos(yaw) * s;
+  let mz = -Math.cos(yaw) * f - Math.sin(yaw) * s;
+  const len = Math.hypot(mx, mz);
+  if (len > 0) { mx /= len; mz /= len; }
+
+  // The roll button rolls on the ground (a quick low dash in a locked direction)
+  // and dives in the air (a forward lunge, once per jump)
+  rollBuffer -= dt;
+  rollTime -= dt;
+  const onFeet = ground || coyote > 0;
+  if (rollBuffer > 0 && onFeet && rollTime < -ROLL_REST) {
+    if (len > 0) facing = Math.atan2(mx, mz);
+    rollTime = ROLL_TIME;
+    rollBuffer = spin = 0;
+    if (ground) kickDust(6, ground.dust);
+    sfx.roll();
+  } else if (rollBuffer > 0 && !onFeet && jumpKind !== 'dive' && jumpKind !== 'milk') {
+    if (len > 0) facing = Math.atan2(mx, mz);
+    jumpKind = 'dive';
+    rollTime = Math.min(rollTime, 0);
+    rollBuffer = jumpBuffer = 0;
+    vel.set(Math.sin(facing) * DIVE_SPEED, Math.max(vel.y, DIVE_HOP), Math.cos(facing) * DIVE_SPEED);
+    sfx.dive();
+  }
+  const rolling = rollTime > 0;
+
+  if (len > 0 && !rolling) {
+    const diff = Math.atan2(mx, mz) - facing;
+    facing += Math.atan2(Math.sin(diff), Math.cos(diff)) * (1 - Math.exp(-14 * dt));
+  }
+  const grip = 1 - Math.exp(-(ground ? (ground.ice ? 1.8 : 14) : 7) * dt);
+  // Rolls and dives are low. If one ends under a low ceiling, the cow crawls until it can stand.
+  low = rolling || jumpKind === 'dive' || (low && platforms.some(isLowCeiling));
+  height = low ? LOW_H : H;
+  const topSpeed = low && ground ? CRAWL_SPEED : SPEED;
+  if (rolling) {
+    vel.x = Math.sin(facing) * ROLL_SPEED;
+    vel.z = Math.cos(facing) * ROLL_SPEED;
+  } else if (jumpKind === 'long' || jumpKind === 'dive') {
+    // Long jumps and dives keep their speed; steering only bends them
+    if (len > 0) {
+      const airSpeed = jumpKind === 'dive' ? DIVE_SPEED : LONG_JUMP_SPEED;
+      const bend = 1 - Math.exp(-3 * dt);
+      vel.x += (mx * airSpeed - vel.x) * bend;
+      vel.z += (mz * airSpeed - vel.z) * bend;
+    }
+  } else if (jumpKind !== 'hit') {
+    vel.x += (mx * topSpeed - vel.x) * grip;
+    vel.z += (mz * topSpeed - vel.z) * grip;
+  }
+
+  // Jump, with a little forgiveness before landing and after leaving an edge
+  coyote = ground ? 0.1 : coyote - dt;
+  jumpBuffer -= dt;
+  if (jumpBuffer > 0 && coyote > 0) {
+    if (rollTime > -0.1) {              // during a roll, or just after one
+      jumpKind = 'long';
+      vel.set(Math.sin(facing) * LONG_JUMP_SPEED, JUMP, Math.cos(facing) * LONG_JUMP_SPEED);
+      sfx.longJump();
+    } else {
+      vel.y = JUMP;
+      sfx.jump();
+    }
+    if (ground) kickDust(4, ground.dust);
+    jumpBuffer = coyote = 0;
+    rollTime = Math.min(rollTime, 0);   // jumping ends a roll early
+  } else if (jumpBuffer > 0 && jumpKind === 'dive') {
+    // Milk boost: cancels the dive, stops dead and pops up a little
+    jumpKind = 'milk';
+    vel.set(0, MILK_BOOST, 0);
+    jumpBuffer = 0;
+    milkTime = MILK_TIME;
+    squash = 0.25;
+    sfx.milk();
+  }
+  vel.y -= GRAVITY * dt;
+  if (jumpKind === 'normal' && vel.y > 4 && !keys.has('Space')) vel.y -= 40 * dt;   // tap for a shorter hop
+  vel.y = Math.max(vel.y, -25);
+
+  pos.x += vel.x * dt;
+  stopAtWalls('x', 'w');
+  pos.z += vel.z * dt;
+  stopAtWalls('z', 'd');
+  slideOut();
+  if (!headTucked()) pushHeadOut();
+  slopeRamps();
+
+  const wasAirborne = !ground, fallSpeed = vel.y;
+  ground = null;
+  pos.y += vel.y * dt;
+  for (const p of platforms) {
+    const bottom = p.y - p.h;
+    // Bonk the head on something above
+    if (vel.y > 0 && !headTucked() && headOverXZ(p) && headTop() > bottom && headTop() < bottom + 0.6) {
+      pos.y -= headTop() - bottom;
+      vel.y = 0;
+    }
+    if (overXZ(p, R) && pos.y <= p.y - 0.55 && pos.y + height > bottom && pos.y + height < bottom + 0.6) {
+      pos.y = bottom - height;
+      vel.y = Math.min(vel.y, 0);
+    }
+  }
+  // Floors come last, so that nothing overhead can push the cow down into one
+  for (const p of platforms) {
+    if (vel.y > 0 || !overXZ(p, R) || pos.y >= p.y || pos.y <= p.y - 0.55 || pos.y + height <= p.y - p.h) continue;
+    pos.y = p.y;
+    vel.y = 0;
+    ground = p;
+  }
+  if (ground && wasAirborne && fallSpeed < -5) {
+    squash = 0.25;
+    kickDust(8, ground.dust);
+  }
+  if (milkTime > 0) { milkTime -= dt; squirt(); }
+
+  const vent = ground && vents.find(v => Math.abs(pos.y - v.y) < 0.2 && Math.hypot(pos.x - v.x, pos.z - v.z) < 1);
+  if (vent) {
+    vel.y = VENT_BOOST;
+    ground = null;
+    coyote = jumpBuffer = 0;
+    rollTime = Math.min(rollTime, 0);
+    jumpKind = 'steam';
+    squash = 0.3;
+    burst(vent.x, vent.y, vent.z, 10, WHITE, 1.8);
+    sfx.steam();
+  }
+
+  if (pos.y < WATER_Y) {
+    burst(pos.x, WATER_Y, pos.z, 16, 0xdff4ff, 1.6);
+    respawn();
+  } else if (ground?.lava) {
+    burst(pos.x, pos.y, pos.z, 20, 0xff9a3c, 1.8);
+    sfx.burn();
+    respawn();
+  }
+  if (state !== 'play') return;
+
+  // Checkpoints only count going forward
+  if (ground?.flag && ground.order > reached) {
+    reached = ground.order;
+    spawn.copy(ground.spawn);
+    if (ground.heading !== spawnYaw) yawGoal = ground.heading;
+    spawnYaw = ground.heading;
+    ground.flag.material.color.set(0x4fd05a);
+    sfx.check();
+  }
+
+  const pad = teleporters.find(t =>
+    Math.hypot(pos.x - t.x, pos.z - t.z) < 1.6 && pos.y > t.y - 0.5 && pos.y < t.y + 2);
+  if (pad) { startWarp(pad.to); return; }
+  touchSnowballs();
+  touchFire();
+  if (!stage) return;
+
+  // Eating, with either the body or the head
+  const touches = (t, reach) => !t.eaten && Math.abs(pos.y - t.y) < 1.4 &&
+    (Math.hypot(pos.x - t.x, pos.z - t.z) < reach || Math.hypot(headX() - t.x, headZ() - t.z) < reach - 0.3);
+  for (const t of stage.cans) if (touches(t, 1.2)) {
+    t.eaten = true;
+    t.mesh.visible = false;
+    burst(t.x, t.y, t.z, 8, 0x5fcf45);
+    burst(t.x, t.y, t.z, 8, WHITE);
+    burst(t.x, t.y, t.z, 5, 0xc9d1d8);   // bits of tin
+    sfx.eat();
+    updateHud();
+  }
+  if (touches(stage.goal, 2)) win();
+}
+
+// ---------- Visuals ----------
+const sightRay = new THREE.Ray(), sightBox = new THREE.Box3(), sightHit = new THREE.Vector3();
+function boxAround(p, extra) {
+  sightBox.min.set(p.x - p.w / 2 - extra, p.y - p.h - extra, p.z - p.d / 2 - extra);
+  sightBox.max.set(p.x + p.w / 2 + extra, p.y + extra, p.z + p.d / 2 + extra);
+  return sightBox;
+}
+
+// Fade things that sit between the camera and the cow
+function fadeBlockers(dt) {
+  sightRay.origin.copy(camera.position);
+  sightRay.direction.set(pos.x, pos.y + 0.6, pos.z).sub(camera.position);
+  const cowDist = sightRay.direction.length();
+  sightRay.direction.normalize();
+  for (const { p, mats } of faders) {
+    const blocking = sightRay.intersectBox(boxAround(p, 0), sightHit) && sightHit.distanceTo(camera.position) < cowDist;
+    for (const m of mats) {
+      m.opacity += ((blocking ? 0.25 : 1) - m.opacity) * (1 - Math.exp(-10 * dt));
+      m.depthWrite = m.opacity > 0.95;
+    }
+  }
+}
+
+// How far back the camera can go in this direction before it would be inside something that can't fade
+function cameraRoom(direction) {
+  let free = CAMERA_DISTANCE;
+  sightRay.origin.copy(camTarget);
+  sightRay.direction.copy(direction);
+  for (const p of platforms) {
+    if (p.fade || p.hidden || p.gone || Math.min(p.w, p.d) < 1.5) continue;
+    if (boxAround(p, 0.3).containsPoint(camTarget) || !sightRay.intersectBox(sightBox, sightHit)) continue;
+    free = Math.min(free, sightHit.distanceTo(camTarget));
+  }
+  return Math.max(free, 2);
+}
+
+function animateCow(dt) {
+  const speed = Math.min(Math.hypot(vel.x, vel.z) / SPEED, 1);
+  walk += speed * 13 * dt;
+  const diving = jumpKind === 'dive' && !ground;
+  divePose += ((diving ? 1 : 0) - divePose) * (1 - Math.exp(-16 * dt));
+  legs.forEach((leg, i) => {
+    const swing = Math.sin(walk + (i === 0 || i === 3 ? 0 : Math.PI)) * 0.7 * speed;
+    leg.rotation.x = ground ? swing : (i < 2 ? -1 : 1) * (0.7 + 0.8 * divePose);
+  });
+  head.rotation.x = state === 'win' ? 0.45 + Math.sin(worldTime * 12) * 0.2 : Math.sin(walk * 2) * 0.06 * speed;
+  tail.rotation.z = Math.sin(worldTime * 4) * 0.35;
+  tail.rotation.x = 0.25 + speed * 0.5;
+  lowPose += ((low && !diving ? 1 : 0) - lowPose) * (1 - Math.exp(-16 * dt));
+  torso.position.y = -0.4 * lowPose;
+  head.position.y = 1.4 - 0.7 * lowPose;
+  for (const leg of legs) {
+    leg.scale.y = 1 - 0.7 * lowPose;
+    leg.position.y = 0.58 * leg.scale.y;
+  }
+  squash = Math.max(0, squash - dt * 1.6);
+  cow.scale.set(1 + squash * 0.5, 1 - squash, 1 + squash * 0.5);
+  // Somersault: tuck in, then spin once around the middle of the body instead of the feet
+  spin = Math.min(1, spin + dt / ROLL_TIME);
+  const tuck = Math.min(1, Math.sin(spin * Math.PI) * 1.6);
+  torso.scale.z = 1 - 0.35 * tuck;
+  head.position.z = 0.8 - 0.55 * tuck;
+  head.scale.setScalar(1 - 0.3 * tuck);
+  // A dive stretches out flat, nose up while rising and nose down while falling
+  const angle = spin * spin * (3 - 2 * spin) * Math.PI * 2 + divePose * (0.15 - vel.y * 0.03);
+  const middle = 0.6;
+  cow.rotation.y = facing;
+  cow.rotation.x = angle;
+  cow.position.set(
+    pos.x - Math.sin(angle) * Math.sin(facing) * middle,
+    pos.y + (1 - Math.cos(angle)) * middle - 0.3 * divePose,
+    pos.z - Math.sin(angle) * Math.cos(facing) * middle
+  );
+  cowSpot.value.copy(pos);
+}
+
+// Smoke that drifts away from the crater, and sparks for whoever is close enough to see them
+let sparkClock = 0;
+function animateVolcano(dt) {
+  smoke.forEach((puff, i) => {
+    const t = (worldTime * 0.05 + i / smoke.length) % 1;
+    puff.position.set(crater.x + t * 26 + Math.sin(i * 2.4) * 3, crater.y + 5 + t * 46, crater.z + Math.cos(i * 1.7) * 3 - t * 8);
+    puff.scale.setScalar(10 + t * 30);
+    puff.material.opacity = 0.7 * (1 - t) * Math.min(1, t * 8);
+  });
+  if (stage !== volcano) return;
+  for (sparkClock += dt; sparkClock > 1 / 14; sparkClock -= 1 / 14) {
+    toss(Math.random() < 0.5 ? 0xff7a1c : 0xffc94d, crater.x + pick(-6, 6), crater.y, crater.z + pick(-6, 6), 5, pick(8, 15), 1.5, 2.4);
+  }
+}
+
+const viewFrom = new THREE.Vector3(), viewTo = new THREE.Vector3();
+function animate(dt) {
+  animateCow(dt);
+
+  for (const { cans, goal } of stages) {
+    cans.forEach((t, i) => {
+      t.mesh.rotation.y = worldTime * 1.5 + i;
+      t.mesh.position.y = t.y + t.hover + 0.12 + Math.sin(worldTime * 3 + i) * 0.1;
+    });
+    goal.mesh.rotation.y = worldTime * 0.4;
+  }
+  sugarMat.emissiveIntensity = 0.6 + Math.sin(worldTime * 6) * 0.4;   // sugar glitters
+  for (const t of teleporters) t.rings.forEach((ring, i) => {
+    const rise = (worldTime * 0.5 + i / 3) % 1;
+    ring.position.y = 0.2 + rise * 3;
+    ring.scale.setScalar(1 - rise * 0.35);
+    ring.material.opacity = 0.9 * (1 - rise);
+  });
+  for (const p of platforms) if (p.flag) p.flag.rotation.y = Math.sin(worldTime * 3 + p.order) * 0.2;
+
+  for (const c of crumbs) if (c.life > 0) {
+    c.life -= dt;
+    c.v.y -= 18 * dt;
+    c.m.position.addScaledVector(c.v, dt);
+    c.m.scale.setScalar(c.size * Math.min(1, Math.max(c.life, 0) * 5));   // shrinks away at the end
+    c.m.visible = c.life > 0;
+  }
+
+  if (!stage) animateLobby(dt);
+  animateVolcano(dt);
+  const snowing = stage?.flakes ? 0.9 : 0;
+  snowMat.opacity += (snowing - snowMat.opacity) * (1 - Math.exp(-3 * dt));
+  snowfall.visible = snowMat.opacity > 0.01;
+  const swell = 1.1 + Math.sin(worldTime * 1.3) * 0.35;
+  for (const { m, w, d } of foam) m.scale.set(w + swell, 1, d + swell);
+  clouds.rotation.y = worldTime * 0.002;
+
+  if (yawGoal !== null) {
+    const turn = Math.atan2(Math.sin(yawGoal - yaw), Math.cos(yawGoal - yaw));
+    yaw += turn * (1 - Math.exp(-4 * dt));
+    if (Math.abs(turn) < 0.01) yawGoal = null;
+  }
+  if (state === 'win') yaw += dt * 0.4;
+  viewTo.set(pos.x, pos.y + 1.4, pos.z);
+  camTarget.lerp(viewTo, 1 - Math.exp(-10 * dt));
+  viewFrom.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+  const free = cameraRoom(viewFrom);
+  room = free < room ? free : room + (free - room) * (1 - Math.exp(-4 * dt));   // in at once, back out gently
+  camera.position.copy(camTarget).addScaledVector(viewFrom, room);
+  camera.lookAt(camTarget);
+  fadeBlockers(dt);
+
+  sky.position.copy(camera.position);
+  water.position.set(pos.x, WATER_Y, pos.z);
+  viewTo.set(pos.x - Math.sin(yaw) * 14, pos.y, pos.z - Math.cos(yaw) * 14);   // shadows matter most ahead of the camera
+  aimSun(viewTo);
+}
+
+// ---------- Main loop ----------
+stages.forEach(updateStageSign);
+play(null);
+
+let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(Math.max((now - last) / 1000, 0), 0.05);
+  last = now;
+
+  const steps = Math.max(1, Math.ceil(dt * 120));
+  for (let i = 0; i < steps; i++) {
+    movePlatforms(dt / steps);
+    if (state === 'play' && stage && !stage.goal.eaten) time += dt / steps;
+    if (state !== 'warp') step(dt / steps);
+  }
+  $('time').textContent = stage ? `${time.toFixed(1)}s` : 'Step on a teleporter to start a stage';
+  if (state === 'warp') {
+    warpTime += dt;
+    facing += dt * 20;
+    pos.y += dt * 3;
+    if (warpTime > 0.6) play(warpTo);
+  }
+  animate(dt);
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

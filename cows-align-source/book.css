@@ -1,0 +1,79 @@
+  /* The book that Q opens. 1em is 1/68 of its width. */
+  #menu {
+    --paper: #d9e9c9; --ink: #2d573a;
+    position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-size: min(1.23vw, 1.74vh); color: var(--ink); background: #0d2014b0; backdrop-filter: blur(10px); user-select: none;
+  }
+  #menu .hidden, #menu.hidden { display: none; }
+  #menu button { font: inherit; color: inherit; border: 0; padding: 0; background: none; cursor: pointer; }
+  #menu button:focus-visible { outline: 0.2em solid #fff3c4; }
+  #menu svg { display: block; fill: currentColor; }
+  #book {
+    position: relative; width: 68em; height: 40.5em; margin-top: 4em; border-radius: 2.2em; background-color: var(--paper);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='260' fill='%23c9ddb6'%3E%3Cpath d='M36 40c22-20 62-14 66 10s-20 22-26 40-38 14-46-6-12-28 6-44ZM190 20c18-12 44 0 40 18s-24 12-34 22-26 0-24-14 6-18 18-26ZM250 120c20-8 40 8 34 28s-30 34-48 22-10-24-2-32 4-12 16-18ZM120 150c26-14 52 4 46 30s-24 18-34 32-42 8-42-16 10-34 30-46ZM30 200c12-8 28 0 26 14s-18 18-28 10-8-18 2-24Z'/%3E%3C/svg%3E");
+    background-size: 18em;
+  }
+  #view {
+    position: absolute; inset: 0 auto 0 0; width: 21em; height: 100%; border-radius: 2.2em 0 0 2.2em; cursor: default;
+    -webkit-mask-image: linear-gradient(90deg, #000 68%, #0000); mask-image: linear-gradient(90deg, #000 68%, #0000);
+  }
+  #menu .locked #view { filter: grayscale(1) brightness(0.45) blur(0.5em); }
+  #frame { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #menu .tab, #where { position: absolute; background: var(--ink); color: var(--paper); border-radius: 2em 2em 0 0; }
+  #menu .tab { top: -4em; width: 4.1em; height: 4.05em; display: grid; place-items: center; }
+  #menu .tab.on { background: var(--paper); color: var(--ink); }
+  #menu .tab svg { width: 2.6em; height: 2.6em; }
+  #tabGrass { left: 3.1em; }
+  #tabKeys { left: 7.6em; }
+  #where { right: 1.2em; top: -1.73em; padding: 0 1.2em; height: 1.75em; line-height: 1.75em; font-size: 2.5em; font-weight: bold; border-radius: 0.8em 0.8em 0 0; }
+  #menu .knob {
+    position: absolute; left: -2.35em; width: 4.7em; height: 4.7em; border-radius: 50%; background: var(--ink); color: var(--paper);
+    display: grid; place-items: center; transition: transform 0.12s;
+  }
+  #menu .knob:hover { transform: scale(1.12); }
+  #menu .knob:disabled { opacity: 0.45; cursor: default; transform: none; }
+  #menu .knob svg { width: 2.7em; height: 2.7em; }
+  #shut { top: -2.35em; }
+  #go { bottom: -2.35em; }
+  #menu .pill {
+    position: absolute; display: flex; align-items: center; justify-content: center; background: var(--ink); color: var(--paper);
+    font-weight: bold; border-radius: 9em;
+  }
+  #menu .pill svg { position: absolute; left: 0.6em; width: 1.35em; height: 1.35em; }
+  #countGrass { left: 1.95em; top: 1.5em; width: 6.8em; height: 2.1em; font-size: 2.05em; }
+  #countSugar { left: 3.2em; top: 4.35em; width: 6.2em; height: 1.9em; font-size: 1.75em; }
+  .page {
+    position: absolute; left: 21.5em; right: 3.2em; top: 2.6em; bottom: 2.6em; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+  }
+  .page h1, .page h2, .page p { margin: 0; line-height: 1.25; }
+  .page h1 { font-size: 3.7em; }
+  .page h2 { font-size: 1.9em; }
+  .page p { font-size: 1.3em; font-weight: bold; opacity: 0.85; }
+  #tufts { display: flex; gap: 0.7em; margin: 0.6em 0 1.2em; }
+  #menu .tuft { position: relative; width: 4.4em; height: 4.4em; display: grid; place-items: center; }
+  #menu .tuft svg { width: 3.4em; height: 3.4em; opacity: 0.38; }
+  #menu .tuft.got svg { opacity: 1; }
+  #menu .tuft.locked svg { opacity: 0.16; }
+  #menu .tuft:hover svg { transform: scale(1.12); }
+  #menu .tuft.on::before, #menu .tuft.on::after {
+    content: ""; position: absolute; inset: -0.25em; border: 0.14em solid; border-radius: 48% 52% 46% 54%; opacity: 0.5; animation: scribble 9s linear infinite;
+  }
+  #menu .tuft.on::after { inset: 0; border-radius: 54% 46% 52% 48%; opacity: 0.35; animation-direction: reverse; }
+  #menu .tuft i { display: none; position: absolute; bottom: -1em; width: 0.8em; height: 0.8em; border: solid; border-width: 0.3em 0 0 0.3em; transform: rotate(45deg); }
+  #menu .tuft.on i { display: block; }
+  @keyframes scribble { to { transform: rotate(1turn); } }
+  #prize { font-size: 2.6em; font-weight: bold; line-height: 1.25; }
+  #line { width: 27em; height: 0.6em; margin: 1.1em 0 1em; background: linear-gradient(var(--ink) 0 0) center / 25.6em 100% no-repeat; position: relative; }
+  #line::before, #line::after { content: ""; position: absolute; left: -0.1em; top: -0.05em; width: 0.7em; height: 0.7em; background: var(--ink); transform: rotate(45deg); }
+  #line::after { left: auto; right: -0.1em; }
+  #tins { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5em 0.65em; width: 38em; margin: 0.8em 0 0.9em; min-height: 6.7em; align-content: flex-start; }
+  #tins svg { width: 2.1em; height: 3.1em; }
+  #tins .faint { opacity: 0.28; }
+  #keys { display: grid; grid-template-columns: auto auto; gap: 0.35em 1.6em; margin: 0.9em 0 0; font-size: 1.35em; text-align: left; }
+  #keys b { text-align: right; }
+  .page label { display: grid; grid-template-columns: 9em 15em; align-items: center; gap: 1em; margin-top: 0.5em; font-size: 1.5em; font-weight: bold; text-align: right; }
+  .page input { width: 100%; accent-color: var(--ink); cursor: pointer; }
+  #objective { margin-top: 1em; min-height: 5em; text-align: center; color: #fff; font-size: 1.35em; text-shadow: 0 2px 6px #0008; }
+  #objective b { display: block; font-size: 1.2em; color: #fff3c4; }
+  #objective i { display: block; width: 11em; height: 0.35em; margin: 0.25em auto 0.4em; border-radius: 1em; background: #fff3c4; }

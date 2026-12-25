@@ -1,0 +1,13 @@
+# This folder holds other things too: only Cows Align goes into the repository
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/cows-align.html
+!/cows-align-source/
+
+# Old versions of the game, kept as backups, and what the build makes
+/cows-align-source/live-before-*.html
+/cows-align-source/long.html
+/cows-align-source/long.check.mjs
+/cows-align-source/long.page.mjs

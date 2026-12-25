@@ -1,0 +1,2 @@
+# The build looks for exact text, so line ends must stay as they are
+* -text
