@@ -3,6 +3,8 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/index.html
+!/.nojekyll
 !/cows-align.html
 !/cows-align-source/
 

@@ -4,7 +4,7 @@ A 3D platformer in one HTML file. You are a cow, and you want grass.
 
 ## Play
 
-Open `cows-align.html` in a browser. It loads three.js from the internet, so it needs a connection.
+Play it at <https://thecowmooed.github.io/cows-align/>, or open `cows-align.html` in a browser. It loads three.js from the internet, so it needs a connection.
 
 | Key | What it does |
 | --- | --- |
