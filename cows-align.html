@@ -23,7 +23,6 @@
   #hud .hidden { display: none; }
   #hud #hot { background: #d8431acc; font-variant-numeric: tabular-nums; }
   #cans.cubes::before { width: 14px; height: 14px; vertical-align: -1px; background: linear-gradient(135deg, #fff 50%, #cfdcea 50%); }
-  #hud #fly { background: #2f62b5cc; }
   #cans::before {
     content: ""; display: inline-block; width: 13px; height: 17px; margin-right: 9px; vertical-align: -3px; border-radius: 3px;
     background: linear-gradient(#dfe6ec 20%, #46b04f 20% 80%, #dfe6ec 80%);
@@ -176,7 +175,7 @@
   <div id="herd" aria-hidden="true"><div style="--lost: -0.75; --tilt: -14deg"><svg><use href="#cowFace"/></svg></div><div style="--lost: 0.55; --tilt: 9deg"><svg><use href="#cowFace"/></svg></div><div style="--lost: -0.35; --tilt: 16deg"><svg><use href="#cowFace"/></svg></div><div style="--lost: 0.8; --tilt: -10deg"><svg><use href="#cowFace"/></svg></div><div style="--lost: -0.6; --tilt: 12deg"><svg><use href="#cowFace"/></svg></div><div style="--lost: 0.4; --tilt: -17deg"><svg><use href="#cowFace"/></svg></div></div>
   <p id="loads">Looking for the cows</p>
 </div>
-<div id="hud"><div id="place"></div><div id="cans"></div><div id="hot" class="hidden"></div><div id="fly" class="hidden"></div><div id="time"></div></div>
+<div id="hud"><div id="place"></div><div id="cans"></div><div id="hot" class="hidden"></div><div id="time"></div></div>
 <div id="flash"></div>
 <div id="overlay" class="hidden"><div id="card">
   <h1 id="title">Cows Align</h1>
@@ -231,7 +230,6 @@
         <b>Q</b><span>This book</span>
         <b>R</b><span>Start the stage again</span>
         <b>L</b><span>Main Square</span>
-        <b>F</b><span>Fly, for testing</span>
       </div>
       <button id="reset" class="small">Reset progress</button>
       <div id="sure" class="hidden"><button id="resetYes" class="small">Yes</button><span>Erase all grass, cans and times?</span><button id="resetNo" class="small">No</button></div>
@@ -2104,7 +2102,7 @@ function moveIcicle(i) {
   i.mesh.scale.setScalar(Math.min(1, 0.05 + t * 1.2));
   i.mesh.position.set(i.x + (shaking ? Math.sin(worldTime * 70) * 0.07 : 0), top, i.z);
   i.mark.material.opacity = landed ? 0 : Math.min(0.55, Math.max(0, t - ICICLE_SHAKES) * 0.8);
-  if (down && !landed && state === 'play' && !flying && flatTime <= 0 && safeTime <= 0 && away < 1 && pos.y < top && pos.y + height > top - ICICLE_LONG) flatten();
+  if (down && !landed && state === 'play' && flatTime <= 0 && safeTime <= 0 && away < 1 && pos.y < top && pos.y + height > top - ICICLE_LONG) flatten();
 }
 
 // Curling stones that slide from side to side and push the cow along
@@ -2504,7 +2502,7 @@ function explode(t) {
     r.group.visible = false;
     burst(r.x, r.y - r.h / 2, r.z, 6, 0xe08a4f, 3.4);
   }
-  if (state !== 'play' || flying || loaded || flatTime > 0 || far > BLAST || Math.abs(pos.y + 0.6 - p.y) > 2.8) return;
+  if (state !== 'play' || loaded || flatTime > 0 || far > BLAST || Math.abs(pos.y + 0.6 - p.y) > 2.8) return;
   const away = far < 1.3 ? 0 : 3 / far;   // straight up for a cow that stands on it
   vel.set(dx * away, BLAST_UP, dz * away);
   ground = null;
@@ -2673,7 +2671,7 @@ function gallery(lane, top, from, to) {
 }
 
 // ----- The circus -----
-// What moves or throws the cow is marked as an `act`: a cow that flew there doesn't start from it.
+// What moves or throws the cow is marked as an `act`.
 const RING_RED = 0xd9483b, RING_WHITE = 0xfbf3df, RING_BLUE = 0x2c4fa3, RING_GOLD = 0xf2c230;
 function drawStar(c, x, y, r, color) {
   c.fillStyle = color;
@@ -3106,7 +3104,7 @@ function moveBomb(b) {
   const mid = b.y + BOMB_R * 0.6 + BOMB_HIGH * left / BOMB_FALL;
   b.mesh.position.y = mid;
   b.mesh.rotation.set(worldTime * 5, worldTime * 3, 0);
-  if (state === 'play' && !flying && flatTime <= 0 && safeTime <= 0 && hotTime <= 0 && away < BOMB_R + 0.3 && pos.y < mid + BOMB_R && pos.y + height > mid - BOMB_R) flatten();
+  if (state === 'play' && flatTime <= 0 && safeTime <= 0 && hotTime <= 0 && away < BOMB_R + 0.3 && pos.y < mid + BOMB_R && pos.y + height > mid - BOMB_R) flatten();
 }
 
 // A big cow of stone that jumps on the spot. Every time it lands, a ring of fire goes out over the ground, to jump over.
@@ -3834,7 +3832,7 @@ function moveKnife(k) {
   k.mark.material.opacity = t > 0.3 && t < 0.62 ? 0.6 * Math.min(1, (t - 0.3) * 6) : 0;
   const away = Math.hypot(pos.x - k.x, pos.z - k.z);
   if (before < 1 && k.down === 1 && away < 16 && Math.abs(pos.y - k.floor) < 20) sfx.thud();
-  if (!falling || state !== 'play' || flying || flatTime > 0 || safeTime > 0) return;
+  if (!falling || state !== 'play' || flatTime > 0 || safeTime > 0) return;
   const [ax, az] = heading(k.lane, 0, 1), ahead = (pos.x - k.x) * ax + (pos.z - k.z) * az, bottom = p.y - p.h;
   if (Math.abs(ahead) < 0.7 && away < 4 && pos.y + height > bottom && pos.y < bottom + 1) flatten();
 }
@@ -3927,10 +3925,10 @@ function inLiftRoom() {
   return pos.y < -1 && Math.abs(x) < 9 && depth > -3 && depth < 14;
 }
 function moveLift(dt) {
-  const { p, rails } = lift, off = Math.max(Math.abs(pos.x - p.x), Math.abs(pos.z - p.z)), inside = !flying && inLiftRoom();
+  const { p, rails } = lift, off = Math.max(Math.abs(pos.x - p.x), Math.abs(pos.z - p.z)), inside = inLiftRoom();
   if (lift.t === 0) {
     lift.wait = off < ON_LIFT && (ground === p || lift.wait > 0) ? lift.wait + dt : 0;   // hopping on it is fine
-    if (lift.wait > 0.3 || (!lift.on && !inside)) {   // or somebody flew out, and it closes the hole again
+    if (lift.wait > 0.3 || (!lift.on && !inside)) {   // or the cow got out some other way, and it closes the hole again
       lift.go = 1;
       if (inside) sfx.thud();
     }
@@ -4399,7 +4397,7 @@ function moveUfo(dt) {
     const [x, y, z] = roundTheField(t * 0.8, UFO_ROUND, UFO_HIGH + Math.sin(t * 1.7) * 2);
     placeUfo(x, y + shaky * 2, z, Math.sin(t * 2.3) * 0.2, shaky * 1.5);
     const inField = Math.abs(pos.x - FIELD.x) < FIELD.half + 1 && pos.z < FIELD.z + 1 && pos.z > FIELD.z - FIELD.long - 1 && pos.y > FIELD.y - 1;
-    if (inField && !flying && state === 'play') {
+    if (inField && state === 'play') {
       ufo.from = t * 0.8;
       setUfo('crash');
       sfx.falling();
@@ -4423,7 +4421,7 @@ function crashUfo() {
   sfx.quake2();
   // Whoever is close by gets blown away, and doesn't end up below it
   const dx = pos.x - x, dz = pos.z - z, far = Math.hypot(dx, dz);
-  if (stage !== plains || flying || state !== 'play' || far > 14 || pos.y > y + 9) return;
+  if (stage !== plains || state !== 'play' || far > 14 || pos.y > y + 9) return;
   const way = far > 0.1 ? Math.atan2(dx, dz) : 0;
   if (far < 6.6) { pos.x = x + Math.sin(way) * 6.6; pos.z = z + Math.cos(way) * 6.6; }
   knock(way);
@@ -6410,7 +6408,6 @@ let springRoll = false;                              // the last roll came out o
 let milkTime = 0;                                    // squirting milk while above 0
 let hotTime = 0;                                     // hot from a chili pepper while above 0
 let wind = null, gusting = false;                    // the windy part the cow is in, and whether it is being blown at
-let flying = false, flew = false, landing = false;   // the fly key: on now, used in this run, and not back on solid ground yet
 let loaded = null;                                   // the cannon the cow is in
 let flatTime = 0;                                    // flattened while above 0
 let safeTime = 0;                                    // snowballs and fire can't hit while above 0
@@ -6457,7 +6454,6 @@ function respawn() {
   kickTurn = 1;
   leapTilt = 0;
   for (const p of floods) { p.y = p.base.y; p.flood.on = false; }
-  flying = landing = false;
   loaded = null;
   flatTime = 0;
   safeTime = 1;
@@ -6489,7 +6485,6 @@ function startRun(s) {
   spawn.copy(s.start);
   spawnYaw = s.yaw;
   time = 0;
-  flew = false;
   reached = -1;
   for (const t of [s.goal, ...s.cans]) { t.eaten = false; t.mesh.visible = true; }
   for (const p of platforms) {
@@ -6551,8 +6546,7 @@ function win() {
   burst(goal.x, goal.y + 1, goal.z, 25, WHITE, 1.5);
   sfx.moo();
   moosic.cheer();
-  const first = !isBeaten(stage), record = !flew && (!stage.best || time < stage.best);
-  if (flew && first) { saved.flown.push(stage.key); save(); }
+  const first = !isBeaten(stage), record = !stage.best || time < stage.best;
   if (record) {
     stage.best = time;
     try { localStorage.setItem(stage.key, time); } catch {}
@@ -6560,8 +6554,8 @@ function win() {
   }
   const eaten = eatenCans(), all = stage.cans.length;
   showCard(first ? 'You got the Grass!' : 'You already got this Grass.',
-    `${stage.prize}\nTime: ${showTime(time)}${flew ? ' (flew, so the time is not saved)' : record ? ' (new best!)' : ''}\n` +
-    `Developer's time: ${showTime(stage.dev)}${!flew && time < stage.dev ? ' (beaten!)' : ''}\nCanned sugared grass: ${eaten} / ${all}` +
+    `${stage.prize}\nTime: ${showTime(time)}${record ? ' (new best!)' : ''}\n` +
+    `Developer's time: ${showTime(stage.dev)}${time < stage.dev ? ' (beaten!)' : ''}\nCanned sugared grass: ${eaten} / ${all}` +
     (eaten === all ? '\nOne very full cow.' : ''),
     'Click to keep exploring, R to run again, L for the main square');
 }
@@ -6578,7 +6572,7 @@ if (saved.lobby !== 'picnic') { saved.lobby = 'picnic'; saved.sugar = []; }
 function save() {
   try { localStorage.setItem(SAVE, JSON.stringify(saved)); } catch {}
 }
-const isBeaten = s => s.best > 0 || saved.flown.includes(s.key);
+const isBeaten = s => s.best > 0 || saved.flown.includes(s.key);   // `flown` is only in saves from before the game was released
 const isFound = s => s.best > 0 || saved.found.includes(s.key);
 const cansOf = s => saved.cans[s.key] ??= [];
 // Counts one can or cube, which is number i on its list
@@ -6725,7 +6719,6 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyQ') { openBook(); return; }
   if (e.code === 'KeyL') { play(null); return; }
   if (e.code === 'KeyR') { play(stage); return; }
-  if (e.code === 'KeyF') { toggleFlying(); return; }
   if (e.code === 'Space') jumpBuffer = 0.12;
   if (['ShiftLeft', 'ShiftRight'].includes(e.code)) rollBuffer = 0.12;
 });
@@ -7068,65 +7061,9 @@ function steering() {
   return [mx / (len || 1), mz / (len || 1), len];
 }
 
-// ---------- Flying, for testing ----------
-// F turns it on and off. The cow goes through everything, and nothing can hurt it or be eaten.
-const FLY_SPEED = 40, FLY_UP = 25, FLY_FAR = 460, FLY_HIGH = 540;
-function toggleFlying() {
-  if (state !== 'play') return;
-  flying = !flying;
-  ground = wind = null;
-  gusting = low = false;
-  height = H;
-  rollTime = -1;
-  coyote = jumpBuffer = rollBuffer = milkTime = hotTime = flatTime = 0;
-  loaded = piped = null;
-  leaveUfo();
-  spin = 1;
-  jumpKind = 'normal';
-  vel.set(0, 0, 0);
-  if (flying) { flew = true; sfx.spring(); return; }
-  sfx.appear();
-  landing = true;
-  lastFloor = -Infinity;   // it may drop from any height
-  // Up on top of whatever it is inside of
-  for (let p; p = platforms.find(p => overXZ(p, R) && pos.y < p.y && pos.y + H > p.y - p.h);) pos.y = p.y;
-}
-function fly(dt) {
-  const [mx, mz, len] = steering(), ease = 1 - Math.exp(-7 * dt), go = len > 0 ? FLY_SPEED : 0;
-  const up = (down('Space') - down('ShiftLeft', 'ShiftRight')) * (pos.y > 110 ? 75 : FLY_UP);   // it is a long way up to space
-  vel.x += (mx * go - vel.x) * ease;
-  vel.y += (up - vel.y) * ease;
-  vel.z += (mz * go - vel.z) * ease;
-  if (len > 0) {
-    const diff = Math.atan2(mx, mz) - facing;
-    facing += Math.atan2(Math.sin(diff), Math.cos(diff)) * (1 - Math.exp(-14 * dt));
-  }
-  jumpKind = len > 0 ? 'dive' : 'normal';   // stretched out, like a super cow
-  jumpBuffer = rollBuffer = 0;
-  pos.addScaledVector(vel, dt);
-  pos.y = THREE.MathUtils.clamp(pos.y, WATER_Y + 0.5, FLY_HIGH);
-  const far = Math.hypot(pos.x, pos.z);
-  if (far > FLY_FAR) { pos.x *= FLY_FAR / far; pos.z *= FLY_FAR / far; }
-  if (state !== 'play') return;
-  const here = stages.find(s => touches(s.goal, 2) || s.cans.some(t => touches(t, 1.2)));
-  if (here && here !== stage) { enter(here); flew = true; }
-  if (here) graze();
-  touchBigBell();
-  takeGoldBells();
-}
-// Where the cow lands after flying is where it comes back to, so that one part can be tried again and again
-function landHere() {
-  landing = false;
-  if (!stage) return;
-  reached = ground.order - 1;
-  spawn.set(pos.x, pos.y + 0.3, pos.z);
-  spawnYaw = yaw;
-}
-
 const inLava = () => ground?.lava || floods.some(p => overXZ(p, 0) && pos.y < p.y && pos.y > p.y - p.h);
 
 function step(dt) {
-  if (flying) { fly(dt); return; }
   if (loaded) { waitInCannon(dt); return; }
   if (piped) { rideTube(dt); return; }
   if (ufo.on) { rideUfo(dt); return; }
@@ -7341,15 +7278,12 @@ function step(dt) {
   } else if (stage && pos.y < lastFloor - (stage === cosmos ? 18 : LONG_FALL)) respawn();
   if (state !== 'play') return;
 
-  // The cow can also get to a place without a teleporter. A stage then starts from its beginning, unless the cow flew there.
+  // The cow can also get to a place without a teleporter. A stage then starts from its beginning.
   if (ground && !ground.hidden && stageOf(ground) !== stage) {
     const here = stageOf(ground);
-    if (here && !landing) { startWarp(here); return; }
+    if (here) { startWarp(here); return; }
     enter(here);
-    flew = landing;
   }
-
-  if (landing && ground && !ground.hidden && !ground.move && !ground.crack && !ground.sink && !ground.lava && !ground.quick && !ground.charge && !ground.act) landHere();
 
   // Checkpoints only count going forward
   if (ground?.flag && ground.order > reached) {
@@ -7558,8 +7492,6 @@ function animateExtras(dt) {
     p.mesh.position.y = p.y + Math.sin(worldTime * 3) * 0.1;
   }
   $('hot').classList.toggle('hidden', hotTime <= 0);
-  $('fly').classList.toggle('hidden', !flying);
-  $('fly').textContent = 'Flying: Space up, Shift down, F to land';
   if (hotTime <= 0) return;
   $('hot').textContent = `Hot: ${hotTime.toFixed(1)}`;
   for (trailClock += dt; trailClock > 1 / 40; trailClock -= 1 / 40) {

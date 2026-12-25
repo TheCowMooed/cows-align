@@ -24,7 +24,5 @@ g.play(g.plains); bot.wait(0.2); log('back in stage 1', '');
 const board = () => { pos.set(ufo.x, ufo.y + 2, ufo.z); g.vel.set(0, 0, 0); bot.tick(3); return ufo.on; };
 g.play(g.plains); pos.set(27, 9, -227); console.log('boards', board()); bot.wait(3); g.play(g.plains); bot.wait(1); log('R in the middle of a ride', `on ${ufo.on}`);
 console.log('boards', board()); bot.wait(3); g.play(null); bot.wait(1); log('L in the middle of a ride', `on ${ufo.on}`);
-g.play(g.plains); console.log('boards', board()); bot.wait(3); g.toggleFlying(); bot.wait(0.5); log('F in the middle of a ride', `on ${ufo.on} flying ${g.flying}`); g.toggleFlying(); 
-g.play(null); bot.wait(0.5); g.flying = true; g.toggleFlying(); bot.wait(0.1);
 g.play(g.cosmos); bot.wait(1); log('book to stage 6', `ground ${!!g.ground}`); g.animate(0.016); g.showBook(); g.takePicture(g.cosmos, { width: 1, height: 1, getContext: () => ({ drawImage() {} }) }); g.animate(0.016); console.log('night', g.night.value, 'far', g.camera.far, 'camera y', g.camera.position.y.toFixed(0));
 g.play(null); g.animate(0.016); console.log('night in the square', g.night.value, 'far', g.camera.far, '| sounds', JSON.stringify(g.calls));

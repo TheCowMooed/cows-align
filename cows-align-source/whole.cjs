@@ -24,9 +24,9 @@ const store = JSON.parse(process.env.STORE ?? '{}'), storage = new Proxy({ getIt
 store['cows-align-fresh'] ??= '2026-12-24';
 let code = src.replace(/let THREE;[\s\S]*?\n}\n/, '').replace(/requestAnimationFrame\(frame\);\s*$/, '');
 code = code.replace('const sfx = {', 'const calls = {}; const sfx_ = {').replace('\n// ---------- Moosic', '\nconst sfx = new Proxy({}, { get: (t, k) => { if (!(k in sfx_)) throw new Error(`no sound ${String(k)}`); return () => { calls[k] = (calls[k] ?? 0) + 1; }; } });\n// ---------- Moosic');
-const lets = ['state', 'time', 'worldTime', 'stage', 'ground', 'jumpKind', 'rollTime', 'flying', 'facing', 'yaw', 'pull', 'song', 'flatTime', 'safeTime', 'loaded', 'low', 'swapped', 'jumpBuffer', 'rollBuffer', 'yawGoal', 'reached', 'spawnYaw', 'lastFloor', 'warpTo', 'height', 'coyote'];
+const lets = ['state', 'time', 'worldTime', 'stage', 'ground', 'jumpKind', 'rollTime', 'facing', 'yaw', 'pull', 'song', 'flatTime', 'safeTime', 'loaded', 'low', 'swapped', 'jumpBuffer', 'rollBuffer', 'yawGoal', 'reached', 'spawnYaw', 'lastFloor', 'warpTo', 'height', 'coyote'];
 module.exports = new Function('THREE', 'document', 'window', 'devicePixelRatio', 'innerWidth', 'innerHeight', 'localStorage', 'addEventListener', 'location', 'requestAnimationFrame', 'AudioContext', 'U', `${code}
 return { platforms, stages, cosmos, plains, peaks, works, pos, vel, spawn, keys, saved, ufo, goldBells, hatch, tractors, lasers, swaps, eyes, twinkles, comets, orbits, knives, icicles, cannons, jets, hoops, trampolines, calls, dreams, FIELD, bigBell,
-  play, enter, step, movePlatforms, animate, frame, respawn, touchBigBell, callUfo, setUfo, objective, showBook, toggleFlying, stageOf, overXZ, lightSky, camera, headX, headZ, night, bellIsThere, isBeaten, takePicture,
+  play, enter, step, movePlatforms, animate, frame, respawn, touchBigBell, callUfo, setUfo, objective, showBook, stageOf, overXZ, lightSky, camera, headX, headZ, night, bellIsThere, isBeaten, takePicture,
   ${lets.map(n => `get ${n}() { return ${n}; }, set ${n}(v) { ${n} = v; }`).join(', ')} };`)(THREE, U, U, 1, 1, 1, storage, () => {}, U, () => {}, U, U);
 module.exports.store = store;
