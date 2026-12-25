@@ -74,7 +74,8 @@ const dreams = { cows: [], cowsLine: null, lineGlow: null, sky: null, stars: [],
   }
   // Up through the bottom, and past the lasers
   tractor(k, 0, -13.6, 1.5, 4, 2.4, { speed: 10 });
-  set(k, noDrop(merge([[lathed([[2.55, -8.6], [2.9, -8.6], [2.9, 0.1], [2.55, 0.1], [2.55, -8.6]], 40), 0x6a5fb0], [rayRing(2.75, 0x8f96c4).translate(0, -8.6, 0), WHITE], [rayRing(2.75, 0x8f96c4).translate(0, 0.1, 0), WHITE]])), 0, 0, 4, SMOOTH);
+  set(k, [[lathed([[2.55, -8.6], [2.9, -8.6], [2.9, 0.1], [2.55, 0.1], [2.55, -8.6]], 40), 0x6a5fb0],
+    ...[-8.6, 0.1].map(y => [new THREE.TorusGeometry(2.75, 0.2, 10, 40).rotateX(Math.PI / 2).translate(0, y, 0), 0x8f96c4])], 0, 0, 4);
   const s = styled(k, ALIEN);
   s.land(0, 0, 20, 14, 26);
   laser(k, 0, 13, 6.8, [0.55], 2.6, 1.7);

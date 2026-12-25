@@ -1,0 +1,10 @@
+// The script of the page with its loading screen, from start to end, with the strict stand-ins. Says which line is on the screen when.
+const fs = require('fs'), kit = require('./strict3.cjs');
+const src = fs.readFileSync('long.page.mjs', 'utf8').replace(/await import\('[^']+'\)/, 'KIT');
+const U = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => 0 : k === Symbol.iterator ? function* () {} : U, apply: () => U, construct: () => U, set: () => true });
+const made = {}, el = id => made[id] ??= new Proxy({ children: Array.from({ length: 6 }, () => ({ home: false, classList: { toggle(c, on) { this.on = on; } } })), classList: { list: [], add(c) { this.list.push(c); }, remove() {}, toggle() {} }, removed: false, remove() { this.removed = true; }, style: {} }, { get: (t, k) => k in t ? t[k] : U, set: (t, k, v) => { if (id === 'loads' && k === 'textContent') console.log(((Date.now() - began) / 1000).toFixed(1).padStart(5), 's', v); t[k] = v; return true; } });
+const document = new Proxy({ getElementById: el }, { get: (t, k) => k in t ? t[k] : U }), store = {}, began = Date.now(); let frames = 0;
+const raf = f => setTimeout(() => { if (frames++ < 40) f(performance.now()); }, 5), Run = Object.getPrototypeOf(async function () {}).constructor;
+process.on('unhandledRejection', e => { console.log('CRASH', e.message); process.exit(1); });
+new Run('KIT', 'document', 'window', 'devicePixelRatio', 'innerWidth', 'innerHeight', 'localStorage', 'addEventListener', 'location', 'requestAnimationFrame', 'AudioContext', '"use strict";' + src)(kit, document, U, 1, 1280, 720, { getItem: k => store[k] ?? null, setItem(k, v) { store[k] = v; }, removeItem(k) { delete store[k]; } }, () => {}, U, raf, U)
+  .then(() => setTimeout(() => { console.log('loading screen:', el('loading').classList.list.join(), '| taken away', el('loading').removed, '| frames', frames, '| cows in line', el('herd').children.filter(c => c.classList.on).length); process.exit(0); }, 2000), e => { console.log('CRASH', e.message, e.stack.split('\n')[1]); process.exit(1); });

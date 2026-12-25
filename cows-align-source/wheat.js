@@ -65,14 +65,15 @@ function pressed(x, y) {
   crops[0] = instanced(wheat, straw, standing, (o, color) => {
     o.scale.setScalar(pick(0.85, 1.12));
     color.setHSL(pick(0.105, 0.125), 0.3, pick(0.82, 0.98));
-  }).receiveShadow = true;
+  });
   const lying = merge([
     [new THREE.ConeGeometry(0.05, 1.5, 3, 1, true).rotateZ(-Math.PI / 2).translate(0, 0.06, 0), stem],
     [new THREE.ConeGeometry(0.1, 0.5, 4, 1, true).rotateZ(-Math.PI / 2).translate(0.95, 0.07, 0), ear]]);
   crops[1] = instanced(lying, straw.clone(), flat, (o, color, i) => {   // a clone has no wind in it
     o.rotation.set(0, turns[i] + pick(-0.16, 0.16), pick(0, 0.09));
     color.setHSL(0.11, 0.3, pick(0.72, 0.95));
-  }).receiveShadow = true;
+  });
+  for (const m of crops) m.receiveShadow = true;
 }
 
 // ----- The cowbells -----

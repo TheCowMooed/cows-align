@@ -20,13 +20,15 @@ class Mesh2 extends Thing { constructor(g, m) { super(); this.geometry = g ?? U;
 class Ray { constructor(o, d) { this.origin = o ?? new V(); this.direction = d ?? new V(0, 0, -1); return new Proxy(this, { get: (t, k) => k in t ? t[k] : k === 'intersectBox' ? () => null : k === 'intersectObjects' || k === 'intersectObject' ? () => [] : U }); } }
 class Lens extends Thing { constructor(f, a, n, far) { super(); this.far = far ?? 1000; this.fov = f; } lookAt() {} updateProjectionMatrix() {} }
 const THREE = new Proxy({ Vector3: V, Ray, Raycaster: Ray, PerspectiveCamera: Lens, CatmullRomCurve3: Curve, MathUtils: math, Group: Thing, Mesh: Mesh2, Sprite: Thing, Scene: Thing, Line: Thing }, { get: (t, k) => t[k] ?? U });
+// STRICT=1: with stand-ins that throw when three.js would (strict3.cjs)
+const strict = !!process.env.STRICT, kit = strict ? new Proxy(require('./strict3.cjs'), { get: (t, k) => k in t ? t[k] : (() => { throw new Error(`THREE has no ${String(k)}`); })() }) : THREE;
 const store = JSON.parse(process.env.STORE ?? '{}'), storage = new Proxy({ getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } }, { ownKeys: () => Object.keys(store), getOwnPropertyDescriptor: (t, k) => ({ enumerable: true, configurable: true, value: store[k] }) });
 store['cows-align-fresh'] ??= '2026-12-24';
 let code = src.replace(/let THREE;[\s\S]*?\n}\n/, '').replace(/requestAnimationFrame\(frame\);\s*$/, '');
 code = code.replace('const sfx = {', 'const calls = {}; const sfx_ = {').replace('\n// ---------- Moosic', '\nconst sfx = new Proxy({}, { get: (t, k) => { if (!(k in sfx_)) throw new Error(`no sound ${String(k)}`); return () => { calls[k] = (calls[k] ?? 0) + 1; }; } });\n// ---------- Moosic');
 const lets = ['state', 'time', 'worldTime', 'stage', 'ground', 'jumpKind', 'rollTime', 'facing', 'yaw', 'pull', 'song', 'flatTime', 'safeTime', 'loaded', 'low', 'swapped', 'jumpBuffer', 'rollBuffer', 'yawGoal', 'reached', 'spawnYaw', 'lastFloor', 'warpTo', 'height', 'coyote'];
-module.exports = new Function('THREE', 'document', 'window', 'devicePixelRatio', 'innerWidth', 'innerHeight', 'localStorage', 'addEventListener', 'location', 'requestAnimationFrame', 'AudioContext', 'U', `${code}
+module.exports = new Function('THREE', 'document', 'window', 'devicePixelRatio', 'innerWidth', 'innerHeight', 'localStorage', 'addEventListener', 'location', 'requestAnimationFrame', 'AudioContext', 'U', `${strict ? '"use strict";' : ''}${code}
 return { platforms, stages, cosmos, plains, peaks, works, pos, vel, spawn, keys, saved, ufo, goldBells, hatch, tractors, lasers, swaps, eyes, twinkles, comets, orbits, knives, icicles, cannons, jets, hoops, trampolines, calls, dreams, FIELD, bigBell,
   play, enter, step, movePlatforms, animate, frame, respawn, touchBigBell, callUfo, setUfo, objective, showBook, stageOf, overXZ, lightSky, camera, headX, headZ, night, bellIsThere, isBeaten, takePicture,
-  ${lets.map(n => `get ${n}() { return ${n}; }, set ${n}(v) { ${n} = v; }`).join(', ')} };`)(THREE, U, U, 1, 1, 1, storage, () => {}, U, () => {}, U, U);
+  ${lets.map(n => `get ${n}() { return ${n}; }, set ${n}(v) { ${n} = v; }`).join(', ')} };`)(kit, U, U, 1, 1, 1, storage, () => {}, U, () => {}, U, U);
 module.exports.store = store;
